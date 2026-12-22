@@ -72,6 +72,7 @@ python eval_groups.py   # 四组对照评测
 │   ├── eval_retrieval.py         # 检索评测：关键词版与 TF-IDF 版排序对照
 │   ├── compare.py                # 双路抽取对比，输出 Markdown 差异表
 │   ├── eval_groups.py            # 四组对照评测（原生模型 / 仅检索 / 仅规则 / 全量）
+│   ├── tests/                    # unittest 回归测试（阈值边界、阶段分界、抽取与检索）
 │   ├── frontend/
 │   │   ├── index.html            # Vue 3 前端页面（默认入口）
 │   │   ├── index.legacy.html     # 原生 JS 版页面（降级入口 /legacy）
@@ -252,6 +253,16 @@ python eval_retrieval.py
 | 字二元 TF-IDF（v1.5） | 12/14（85.7%） | 14/14（100.0%） |
 
 两套实现都固定追加 `always` 条目，因此最多只有 3 个实际召回位。
+
+### 回归测试
+
+```bash
+py -3.7 -m unittest discover -s tests -t .
+```
+
+`backend/tests/` 下 124 个用例，覆盖分级阈值等号（38.0 ℃、收缩压 90、血氧 90、ICE 6/7/9/10）、阶段分界（D0、D28、D29、D730）、相对天数三档口径（回输后 +N、采淋后 +N、清淋第 N 天 +N−1）、规则版抽取模板与「白细胞单采不算白细胞计数」、模型输出白名单与非法值丢弃、检索的 always 追加与 4 条上限、双路判等口径（升压药 0 与未提及等价）。
+
+改动规则层后的验证顺序：先跑这组单测，再跑 `eval.py`（15 例整例回归）与 `eval_retrieval.py`（检索排序），最后才需要模型侧的四组对照。
 
 ## 免责声明
 
