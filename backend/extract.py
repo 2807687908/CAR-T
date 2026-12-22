@@ -5,15 +5,25 @@
 - 抽取层只负责"文本 -> 字段"，不做任何临床判断；
 - 每个抽出的字段都带回它在原文中的依据片段，便于医生核对；
 - 抽不到就留空，交由规则层输出"缺失资料"，绝不用默认值补齐；
-- 当前用确定性规则实现，接口签名固定；换成大模型只需实现同名函数，
-  因为上层只依赖 {patient, evidence, missing} 这一份结构化输出。
+- 抽取层有规则版与大模型版两套实现，输出结构完全一致，
+  上层 analyze() 与前端不需要区分。
 
-换成大模型的接入点见 extract_by_llm()：输出必须过 schema 校验，
-不合格就拒绝，不允许模型给分级结论或治疗建议。
+两套实现由环境变量 EXTRACTOR 控制，默认走规则版（离线可跑）：
+    EXTRACTOR=rule   规则版，默认值，不联网
+    EXTRACTOR=llm    大模型版，需要配置 LLM_BASE_URL / LLM_MODEL
+
+大模型版的三条约束：
+- 只允许输出 patient 与 evidence 两个键，字段白名单外的一律丢弃；
+- 模型失败、超时、返回非 JSON、字段越界时自动回退规则版，并标注回退原因；
+- 模型不得输出 CRS/ICANS 分级、剂量、治疗建议，出现即丢弃并记入 warnings。
 """
 
+import json
+import os
 import re
 from datetime import datetime, timedelta
+from urllib import request as urlrequest
+from urllib.parse import urlparse
 
 DATE_RE = re.compile(r'(\d{4})[-年/.](\d{1,2})[-月/.](\d{1,2})')
 
@@ -36,6 +46,33 @@ NUM_FIELDS = [
 ]
 
 BP_RE = re.compile(r'(\d{2,3})\s*/\s*(\d{2,3})\s*mmHg')
+# 相对治疗日表述，如"回输后第 7 天"
+REL_DAY_RE = re.compile(r'回输后第?\s*(\d+)\s*天')
+
+# ---- 大模型输出的字段白名单 ----
+PATIENT_KEYS = ('name', 'sex', 'age', 'diagnosis', 'apheresis_date', 'ld_start',
+                'infusion_date', 'now', 'ice_score', 'bridging', 'notes', 'vitals', 'labs')
+DATE_KEYS = ('apheresis_date', 'ld_start', 'infusion_date', 'now')
+VITALS_KEYS = ('temp', 'hr', 'sbp', 'dbp', 'spo2', 'o2_support', 'vasopressors')
+LABS_KEYS = ('wbc', 'anc', 'hb', 'plt', 'crp', 'ferritin', 'il6', 'alt', 'ast', 'creat')
+INT_RANGE = {'age': (0, 120), 'ice_score': (0, 10)}
+# 模型越界输出：出现即丢弃，不进入 patient
+FORBIDDEN_KEYS = ('crs', 'icans', 'grade', 'grading', 'dose', 'dosage',
+                  'advice', 'recommendation', 'treatment', 'conclusion')
+
+SYSTEM_PROMPT = (
+    '你是病历信息抽取器，只把文本转成结构化字段，不做任何医学判断。\n'
+    '严格输出一个 JSON 对象，不要输出解释、不要用 Markdown 代码块。\n'
+    '顶层只能有两个键：patient 与 evidence。\n'
+    'patient 允许的键：name, sex, age, diagnosis, apheresis_date, ld_start, '
+    'infusion_date, now, ice_score, vitals, labs, bridging, notes。\n'
+    'vitals 允许的键：temp, hr, sbp, dbp, spo2, o2_support, vasopressors。\n'
+    'labs 允许的键：wbc, anc, hb, plt, crp, ferritin, il6, alt, ast, creat。\n'
+    '日期统一 YYYY-MM-DD；数值不要带单位；o2_support 只能取 无 / 低流量 / 高流量。\n'
+    '原文没有的字段直接省略，不要推测、不要用默认值补齐。\n'
+    'evidence 是 字段名 -> 该字段所在原文片段 的映射，每个抽出的字段都必须有。\n'
+    '禁止输出 CRS/ICANS 分级、剂量、治疗建议或诊断结论。'
+)
 
 
 def split_clauses(text):
@@ -53,6 +90,26 @@ def set_path(target, path, value):
     for k in keys[:-1]:
         cur = cur.setdefault(k, {})
     cur[keys[-1]] = value
+
+
+def _derive_now(patient, text):
+    """now 缺失时用原文的相对天数从回输日推算，返回依据片段；算不出返回 None。
+
+    模型常把"回输后第 7 天"直接当 now 返回，日期校验会丢弃它。
+    now 一空上层就退回系统当天日期，治疗日与阶段判定随之出错，
+    所以必须在这里补上，并在依据里注明是推算值。
+    """
+    if patient.get('now') or not patient.get('infusion_date'):
+        return None
+    m = REL_DAY_RE.search(text or '')
+    if not m:
+        return None
+    try:
+        d0 = datetime.strptime(patient['infusion_date'], '%Y-%m-%d')
+    except ValueError:
+        return None
+    patient['now'] = (d0 + timedelta(days=int(m.group(1)))).strftime('%Y-%m-%d')
+    return '%s（由回输日推算）' % m.group(0)
 
 
 def extract_by_rule(text):
@@ -104,11 +161,9 @@ def extract_by_rule(text):
     patient['vitals'].setdefault('o2_support', '无')
     patient['vitals'].setdefault('vasopressors', 0)
 
-    m = re.search(r'回输后第?\s*(\d+)\s*天', text or '')
-    if m and patient.get('infusion_date'):
-        d0 = datetime.strptime(patient['infusion_date'], '%Y-%m-%d')
-        patient['now'] = (d0 + timedelta(days=int(m.group(1)))).strftime('%Y-%m-%d')
-        evidence['now'] = '%s（由回输日推算）' % m.group(0)
+    now_evidence = _derive_now(patient, text)
+    if now_evidence:
+        evidence['now'] = now_evidence
 
     # 清理空容器，避免把"未抽取"误当成"已抽取"
     if not patient['vitals']:
@@ -119,17 +174,245 @@ def extract_by_rule(text):
     return {'patient': patient, 'evidence': evidence, 'warnings': warnings}
 
 
-def extract_by_llm(text, client=None):
-    """接入大模型的预留位。
+# ---------------- 大模型抽取 ----------------
 
-    约束：模型只允许输出 patient 字段（见 SCHEMA_FIELDS），
-    必须附带 evidence（字段 -> 原文片段），不得输出分级、剂量或治疗建议。
-    上层拿到结果后仍要过 schema 校验与规则引擎，模型输出不直接呈现给医生。
+def llm_config():
+    """从环境变量读取模型配置；base_url 与 model 都给了才算配置完整。"""
+    base = (os.environ.get('LLM_BASE_URL') or '').strip()
+    model = (os.environ.get('LLM_MODEL') or '').strip()
+    key = (os.environ.get('LLM_API_KEY') or '').strip()
+    try:
+        timeout = float(os.environ.get('LLM_TIMEOUT') or 20)
+    except ValueError:
+        timeout = 20.0
+    return {'base_url': base, 'model': model, 'api_key': key,
+            'timeout': timeout, 'ready': bool(base and model)}
+
+
+def current_mode():
+    mode = (os.environ.get('EXTRACTOR') or 'rule').strip().lower()
+    return mode if mode in ('rule', 'llm') else 'rule'
+
+
+def extractor_status():
+    """给前端用：当前抽取方式与是否具备调用条件，不含密钥。"""
+    cfg = llm_config()
+    return {'mode': current_mode(), 'llm_ready': cfg['ready'],
+            'model': cfg['model'] or None, 'base_url': cfg['base_url'] or None}
+
+
+def _chat_url(base_url):
+    """兼容各家路径差异：只给主机端口时补 /v1，其余只在末尾补 /chat/completions。
+
+    http://127.0.0.1:11434                 -> /v1/chat/completions（Ollama 的兼容层）
+    https://api.deepseek.com               -> /v1/chat/completions
+    https://dashscope.aliyuncs.com/compatible-mode/v1 -> /chat/completions（通义）
+    https://open.bigmodel.cn/api/paas/v4   -> /chat/completions（智谱）
     """
-    raise NotImplementedError(
-        '大模型抽取未启用：需配置本地模型或内网接口。'
-        '约束与校验逻辑已固化在 extract() 的返回结构上。')
+    url = base_url.rstrip('/')
+    if url.endswith('/chat/completions'):
+        return url
+    if urlparse(url).path in ('', '/'):
+        url += '/v1'
+    return url + '/chat/completions'
 
 
-def extract(text):
-    return extract_by_rule(text)
+def _post_chat(cfg, text):
+    body = json.dumps({
+        'model': cfg['model'],
+        'messages': [
+            {'role': 'system', 'content': SYSTEM_PROMPT},
+            {'role': 'user', 'content': '病历文本：\n' + (text or '')},
+        ],
+        'temperature': 0,
+        'stream': False,
+    }).encode('utf-8')
+    req = urlrequest.Request(_chat_url(cfg['base_url']), data=body, method='POST')
+    req.add_header('Content-Type', 'application/json')
+    if cfg['api_key']:
+        req.add_header('Authorization', 'Bearer %s' % cfg['api_key'])
+    with urlrequest.urlopen(req, timeout=cfg['timeout']) as resp:
+        data = json.loads(resp.read().decode('utf-8', 'replace'))
+    return data['choices'][0]['message']['content']
+
+
+def _loads_json(content):
+    """模型常把 JSON 包在 ``` 里，这里剥掉围栏再取最外层对象。"""
+    s = (content or '').strip()
+    if s.startswith('```'):
+        s = re.sub(r'^```[a-zA-Z]*\s*', '', s)
+        s = re.sub(r'\s*```$', '', s)
+    i, j = s.find('{'), s.rfind('}')
+    if i < 0 or j <= i:
+        raise ValueError('返回内容中没有 JSON 对象')
+    return json.loads(s[i:j + 1])
+
+
+def _to_number(v):
+    if isinstance(v, bool):
+        raise ValueError('布尔值')
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        m = re.search(r'-?\d+(?:\.\d+)?', v)
+        if m:
+            return float(m.group(0))
+    raise ValueError('非数值')
+
+
+def _to_date(v):
+    m = DATE_RE.search(str(v) or '')
+    if not m:
+        raise ValueError('非日期')
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    datetime(y, mo, d)  # 非法日期（如 2 月 30 日）在此抛错
+    return '%04d-%02d-%02d' % (y, mo, d)
+
+
+def _clean_numbers(raw, allowed, prefix, warnings):
+    if not isinstance(raw, dict):
+        warnings.append('模型给出的 %s 不是对象，已丢弃' % prefix)
+        return {}
+    out = {}
+    for k, v in raw.items():
+        if k not in allowed:
+            warnings.append('%s.%s 不在允许字段内，已丢弃' % (prefix, k))
+            continue
+        if k == 'o2_support':
+            s = str(v).strip().lower()
+            if '高流量' in s or 'high' in s:
+                out[k] = '高流量'
+            elif '低流量' in s or '鼻导管' in s or 'low' in s:
+                out[k] = '低流量'
+            elif '无' in s or not s:
+                out[k] = '无'
+            else:
+                warnings.append('%s.o2_support 取值无法识别（%r），已丢弃' % (prefix, v))
+            continue
+        try:
+            num = _to_number(v)
+        except ValueError:
+            warnings.append('%s.%s 不是数值（%r），已丢弃' % (prefix, k, v))
+            continue
+        out[k] = int(num) if num == int(num) else num
+    return out
+
+
+def validate_llm_output(obj, text=''):
+    """校验模型输出，只保留白名单字段。
+
+    text 用于在 now 缺失时按相对天数补算，避免上层退回系统当天日期。
+    返回 (patient, evidence, warnings)；结构不合法时抛 ValueError，
+    由 extract() 捕获并回退规则版。
+    """
+    if not isinstance(obj, dict):
+        raise ValueError('顶层不是 JSON 对象')
+    if not isinstance(obj.get('patient'), dict):
+        raise ValueError('缺少 patient 对象')
+    raw_evidence = obj.get('evidence') or {}
+    if not isinstance(raw_evidence, dict):
+        raise ValueError('evidence 不是对象')
+
+    warnings = []
+    patient = {}
+    bad_now = None
+    for k, v in obj['patient'].items():
+        if k in FORBIDDEN_KEYS:
+            warnings.append('模型输出含越界字段 %s（分级/建议类），已丢弃' % k)
+            continue
+        if k not in PATIENT_KEYS:
+            warnings.append('字段 %s 不在白名单内，已丢弃' % k)
+            continue
+        if k == 'vitals':
+            cleaned = _clean_numbers(v, VITALS_KEYS, 'vitals', warnings)
+            if cleaned:
+                patient['vitals'] = cleaned
+        elif k == 'labs':
+            cleaned = _clean_numbers(v, LABS_KEYS, 'labs', warnings)
+            if cleaned:
+                patient['labs'] = cleaned
+        elif k in DATE_KEYS:
+            try:
+                patient[k] = _to_date(v)
+            except ValueError:
+                if k == 'now':
+                    bad_now = v  # 多为"回输后第 7 天"，留给下面的补算处理
+                else:
+                    warnings.append('%s 不是合法日期（%r），已丢弃' % (k, v))
+        elif k in INT_RANGE:
+            lo, hi = INT_RANGE[k]
+            try:
+                num = int(_to_number(v))
+            except ValueError:
+                warnings.append('%s 不是数值（%r），已丢弃' % (k, v))
+                continue
+            if lo <= num <= hi:
+                patient[k] = num
+            else:
+                warnings.append('%s 超出合理范围（%r），已丢弃' % (k, v))
+        else:
+            patient[k] = str(v).strip()
+
+    derived_now = _derive_now(patient, text)
+    if not patient.get('now') and patient.get('infusion_date'):
+        if bad_now is not None:
+            warnings.append('当前日期 %r 无法解析，也无法由相对天数推算，分析时将按系统当天日期计算治疗日'
+                            % (bad_now,))
+        else:
+            warnings.append('未给出当前日期，且无法由相对天数推算，分析时将按系统当天日期计算治疗日')
+
+    evidence = {}
+    for k, v in raw_evidence.items():
+        if k.split('.')[0] in patient and str(v).strip():
+            evidence[k] = str(v).strip()
+    if derived_now:
+        evidence['now'] = derived_now
+    dropped = sum(1 for k, v in raw_evidence.items()
+                  if not (k.split('.')[0] in patient and str(v).strip()))
+    if dropped > 0:
+        warnings.append('有 %d 条依据没有对应字段，已丢弃' % dropped)
+
+    if not patient:
+        warnings.append('模型未抽出任何可用字段')
+    return patient, evidence, warnings
+
+
+def extract_by_llm(text):
+    """调用 OpenAI 兼容接口抽取；任何异常都由 extract() 统一处理。"""
+    cfg = llm_config()
+    if not cfg['ready']:
+        raise RuntimeError('未配置 LLM_BASE_URL / LLM_MODEL')
+    content = _post_chat(cfg, text)
+    patient, evidence, warnings = validate_llm_output(_loads_json(content), text)
+    return {'patient': patient, 'evidence': evidence, 'warnings': warnings,
+            'extractor': 'llm', 'model': cfg['model'],
+            'fallback': False, 'fallback_reason': None}
+
+
+def _rule_result(text, fallback_reason=None):
+    result = extract_by_rule(text)
+    result['extractor'] = 'rule'
+    result['fallback'] = fallback_reason is not None
+    result['fallback_reason'] = fallback_reason
+    return result
+
+
+def extract(text, mode=None):
+    """抽取入口：mode 为空时取环境变量 EXTRACTOR，大模型不可用时回退规则版。
+
+    mode 由前端按次传入，便于同一进程内来回切换；
+    环境变量只决定默认选中项，不限制运行时的选择。
+    """
+    mode = (mode or '').strip().lower()
+    if mode not in ('rule', 'llm'):
+        mode = current_mode()
+    if mode != 'llm':
+        return _rule_result(text)
+    cfg = llm_config()
+    if not cfg['ready']:
+        return _rule_result(text, '未配置 LLM_BASE_URL / LLM_MODEL，已按离线规则运行')
+    try:
+        return extract_by_llm(text)
+    except Exception as e:  # 演示场景下任何失败都不应让页面挂掉
+        reason = '%s: %s' % (type(e).__name__, e)
+        return _rule_result(text, '大模型抽取失败，已自动回退（%s）' % reason[:120])

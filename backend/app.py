@@ -3,7 +3,8 @@
 
 启动：python app.py          # 默认 http://127.0.0.1:8123
 说明：本原型用于演示"阶段判定 + 分级工具 + 证据检索"三段式流程，
-      不依赖任何第三方库，不需要联网，不接大模型，所有判断均为确定性规则。
+      不依赖任何第三方库，默认不需要联网；阶段判定与分级均为确定性规则，
+      抽取层可选接大模型（EXTRACTOR=llm），失败自动回退规则版。
 """
 
 import json
@@ -13,7 +14,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 
-from extract import extract
+from extract import extract, extractor_status
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, 'data')
@@ -294,6 +295,8 @@ class Handler(BaseHTTPRequestHandler):
                              'cases': [{'id': c['id'], 'name': c['name']} for c in data['cases']]})
         elif path == '/api/stages':
             self._send(200, {'stages': STAGES})
+        elif path == '/api/extractor':
+            self._send(200, extractor_status())
         else:
             self._send(404, {'error': 'not found'})
 
@@ -309,7 +312,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, analyze(payload))
         elif path == '/api/extract':
             text = payload.get('text') or ''
-            result = extract(text)
+            result = extract(text, payload.get('mode'))
             patient = result['patient']
             result['missing'] = collect_missing(patient)
             self._send(200, result)

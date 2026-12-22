@@ -24,6 +24,11 @@
   button{margin-top:10px;width:100%;background:var(--green);color:#fff;border:0;border-radius:8px;
          padding:11px;font-size:14px;cursor:pointer;}
   button:disabled{opacity:.6;cursor:default;}
+  .seg{display:flex;gap:8px;margin:8px 0 10px;}
+  .seg button{margin:0;padding:8px;font-size:13px;background:#fff;color:var(--muted);
+              border:1px solid var(--line);}
+  .seg button.on{background:var(--green);color:#fff;border-color:var(--green);}
+  .seg button:disabled{opacity:.45;cursor:not-allowed;}
   select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:13px;background:#fff;}
   .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
   button.ghost{background:#fff;color:var(--green);border:1px solid var(--green);}
@@ -70,8 +75,13 @@
       <button id="batch" class="ghost">批量评测</button>
     </div>
     <h2 style="margin-top:14px;">④ 病历文本抽取（可选）</h2>
+    <div class="seg" id="seg">
+      <button type="button" data-mode="rule">离线规则版</button>
+      <button type="button" data-mode="llm">大模型</button>
+    </div>
     <textarea id="text" style="height:110px;" placeholder="粘贴一段病历文本，抽取层把它转成上面的结构化字段"></textarea>
     <button id="extract" class="ghost" style="margin-top:8px;">抽取并填入病例</button>
+    <p class="muted" id="mode" style="margin:8px 0 0;"></p>
     <div id="evid"></div>
     <p class="muted" style="margin-top:8px;">抽取层只填字段，不判断分级；判断仍由规则完成。</p>
   </section>
@@ -100,6 +110,45 @@ fetch('/api/cases').then(r => r.json()).then(d => {
 });
 
 $('#cases').addEventListener('change', e => loadCase(e.target.value));
+
+let curMode = 'rule';
+let llmReady = false;
+let llmModel = null;
+
+function paintSeg() {
+  document.querySelectorAll('#seg button').forEach(b => {
+    b.classList.toggle('on', b.dataset.mode === curMode);
+    if (b.dataset.mode === 'llm') b.disabled = !llmReady;
+  });
+  if (curMode === 'llm') {
+    $('#mode').textContent = '当前抽取方式：大模型' + (llmModel ? '（' + llmModel + '）' : '') + '，仅用于合成病例';
+  } else {
+    $('#mode').textContent = llmReady
+      ? '当前抽取方式：规则版（离线，不联网）'
+      : '当前抽取方式：规则版（离线；未配置大模型接口）';
+  }
+}
+
+function resultText(r) {
+  const how = r.extractor === 'llm' ? '大模型' + (r.model ? '（' + r.model + '）' : '') : '规则版';
+  let t = '本次抽取方式：' + how;
+  if (r.fallback) t += '；大模型不可用，已自动回退 —— ' + (r.fallback_reason || '未知原因');
+  return t;
+}
+
+$('#seg').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  curMode = b.dataset.mode;
+  paintSeg();
+});
+
+fetch('/api/extractor').then(r => r.json()).then(d => {
+  llmReady = !!d.llm_ready;
+  llmModel = d.model;
+  curMode = (d.mode === 'llm' && llmReady) ? 'llm' : 'rule';
+  paintSeg();
+}).catch(paintSeg);
 
 $('#go').addEventListener('click', async () => {
   const btn = $('#go');
@@ -135,15 +184,19 @@ $('#extract').addEventListener('click', async () => {
     const res = await fetch('/api/extract', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({text: $('#text').value})
+      body: JSON.stringify({text: $('#text').value, mode: curMode})
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const r = await res.json();
     $('#case').value = JSON.stringify(r.patient, null, 2);
+    const warnings = (r.warnings || []).map(w => '<li>' + w + '</li>').join('');
     const ev = Object.keys(r.evidence || {}).map(k => '<li><b>' + k + '</b>：' + r.evidence[k] + '</li>').join('');
     const miss = (r.missing || []).join('、') || '无';
+    $('#mode').textContent = resultText(r);
     $('#evid').innerHTML = '<div class="block"><h3>抽取依据（原文片段）</h3><ul>' + ev +
-      '</ul><p class="muted" style="margin:6px 0 0;">未抽取到：' + miss + '</p></div>';
+      '</ul><p class="muted" style="margin:6px 0 0;">未抽取到：' + miss + '</p>' +
+      (warnings ? '<h3 style="margin-top:10px;">抽取提示</h3><ul class="warn">' + warnings + '</ul>' : '') +
+      '</div>';
   } catch (err) {
     $('#evid').innerHTML = '<p class="muted">抽取失败：' + err.message + '</p>';
   } finally {
