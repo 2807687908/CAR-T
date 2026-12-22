@@ -24,6 +24,14 @@
   button{margin-top:10px;width:100%;background:var(--green);color:#fff;border:0;border-radius:8px;
          padding:11px;font-size:14px;cursor:pointer;}
   button:disabled{opacity:.6;cursor:default;}
+  select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:13px;background:#fff;}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  button.ghost{background:#fff;color:var(--green);border:1px solid var(--green);}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px;}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);}
+  th{color:var(--muted);font-weight:600;}
+  td.ok{color:var(--green);font-weight:600;}
+  td.bad{color:#B5442E;font-weight:600;}
   .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px;}
   .stat{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
   .stat .k{color:var(--muted);font-size:12px;}
@@ -51,12 +59,21 @@
 
 <main>
   <section class="card">
-    <h2>① 病例输入</h2>
+    <h2>① 病例选择</h2>
+    <select id="cases"></select>
+    <h2 style="margin-top:14px;">② 病例输入</h2>
     <textarea id="case"></textarea>
-    <h2 style="margin-top:14px;">② 提问</h2>
+    <h2 style="margin-top:14px;">③ 提问</h2>
     <input type="text" id="q" value="当前处于哪个阶段，CRS 和 ICANS 分别几级，接下来该做什么？">
-    <button id="go">开始分析</button>
-    <p class="muted" style="margin-top:8px;">演示数据为合成病例，不含真实患者信息。</p>
+    <div class="btns">
+      <button id="go">开始分析</button>
+      <button id="batch" class="ghost">批量评测</button>
+    </div>
+    <h2 style="margin-top:14px;">④ 病历文本抽取（可选）</h2>
+    <textarea id="text" style="height:110px;" placeholder="粘贴一段病历文本，抽取层把它转成上面的结构化字段"></textarea>
+    <button id="extract" class="ghost" style="margin-top:8px;">抽取并填入病例</button>
+    <div id="evid"></div>
+    <p class="muted" style="margin-top:8px;">抽取层只填字段，不判断分级；判断仍由规则完成。</p>
   </section>
 
   <section id="out">
@@ -67,10 +84,22 @@
 <script>
 const $ = s => document.querySelector(s);
 
-fetch('/api/case').then(r => r.json()).then(d => {
-  $('#case').value = JSON.stringify(d.patient, null, 2);
-  if (location.search.indexOf('auto') >= 0) setTimeout(() => $('#go').click(), 200);
+function loadCase(id) {
+  fetch('/api/case?id=' + encodeURIComponent(id)).then(r => r.json()).then(d => {
+    $('#case').value = JSON.stringify(d.patient, null, 2);
+    if (d.question) $('#q').value = d.question;
+    if (location.search.indexOf('auto') >= 0) setTimeout(() => $('#go').click(), 200);
+  });
+}
+
+fetch('/api/cases').then(r => r.json()).then(d => {
+  const sel = $('#cases');
+  sel.innerHTML = d.cases.map(c => '<option value="' + c.id + '">' + c.id + '　' + c.name + '</option>').join('');
+  const def = d['default'] || (d.cases[0] && d.cases[0].id);
+  if (def) { sel.value = def; loadCase(def); }
 });
+
+$('#cases').addEventListener('change', e => loadCase(e.target.value));
 
 $('#go').addEventListener('click', async () => {
   const btn = $('#go');
@@ -96,6 +125,75 @@ $('#go').addEventListener('click', async () => {
     btn.disabled = false; btn.textContent = '开始分析';
   }
 });
+
+$('#extract').addEventListener('click', async () => {
+  const btn = $('#extract');
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = '抽取中…';
+  try {
+    const res = await fetch('/api/extract', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: $('#text').value})
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const r = await res.json();
+    $('#case').value = JSON.stringify(r.patient, null, 2);
+    const ev = Object.keys(r.evidence || {}).map(k => '<li><b>' + k + '</b>：' + r.evidence[k] + '</li>').join('');
+    const miss = (r.missing || []).join('、') || '无';
+    $('#evid').innerHTML = '<div class="block"><h3>抽取依据（原文片段）</h3><ul>' + ev +
+      '</ul><p class="muted" style="margin:6px 0 0;">未抽取到：' + miss + '</p></div>';
+  } catch (err) {
+    $('#evid').innerHTML = '<p class="muted">抽取失败：' + err.message + '</p>';
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+});
+
+$('#batch').addEventListener('click', async () => {
+  const btn = $('#batch');
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = '评测中…';
+  try {
+    const res = await fetch('/api/batch', {method: 'POST'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    renderBatch(await res.json());
+  } catch (err) {
+    $('#out').innerHTML = '<div class="card"><h2>连接失败</h2><p style="margin:0;">' + err.message + '</p></div>';
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+});
+
+function renderBatch(b) {
+  const mark = ok => ok ? '<td class="ok">一致</td>' : '<td class="bad">不一致</td>';
+  const rows = b.rows.map(r => `
+    <tr>
+      <td>${r.id}</td>
+      <td>${r.name}</td>
+      <td>${r.expect.stage}<br><span class="muted">实测：${r.got.stage}（${r.got.dday}）</span></td>
+      <td>${r.expect.crs} / ${r.got.crs}</td>
+      <td>${r.expect.icans} / ${r.got.icans}</td>
+      ${mark(r.passed)}
+    </tr>`).join('');
+  $('#out').innerHTML = `
+    <div class="stats">
+      <div class="stat"><div class="k">病例总数</div><div class="v">${b.total}</div></div>
+      <div class="stat"><div class="k">整例通过</div><div class="v green">${b.passed} / ${b.total}</div></div>
+      <div class="stat"><div class="k">分项一致</div>
+        <div class="v" style="font-size:15px;">阶段 ${b.stage_ok} · CRS ${b.crs_ok} · ICANS ${b.icans_ok}</div></div>
+    </div>
+    <div class="card">
+      <h2>病例库批量评测</h2>
+      <p class="muted" style="margin:0 0 8px;">CRS 与 ICANS 列格式为「期望 / 实测」，null 表示该病例未提供相应资料。</p>
+      <table>
+        <tr><th>编号</th><th>病例</th><th>阶段</th><th>CRS</th><th>ICANS</th><th>结论</th></tr>
+        ${rows}
+      </table>
+    </div>`;
+}
 
 function render(r) {
   const crs = r.grading.crs, ic = r.grading.icans;

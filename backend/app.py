@@ -13,6 +13,8 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 
+from extract import extract
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, 'data')
 
@@ -42,6 +44,10 @@ def load_json(name):
         return json.load(f)
 
 
+def load_cases():
+    return load_json('cases.json')
+
+
 def parse_date(s):
     if not s:
         return None
@@ -61,9 +67,9 @@ def determine_stage(p):
     infusion = parse_date(p.get('infusion_date'))
     now = parse_date(p.get('now')) or datetime.now()
 
-    if not apheresis:
-        return '筛选与采淋', None, '尚未完成白细胞单采'
     if infusion is None:
+        if not apheresis:
+            return '筛选与采淋', None, '尚未完成白细胞单采'
         if ld_start is None:
             return '桥接与清淋', None, '已完成单采，尚未开始清淋'
         return '桥接与清淋', None, '已开始清淋，尚未回输'
@@ -208,6 +214,39 @@ def build_conclusion(stage, dday, crs, icans, flags):
     return ''.join(parts)
 
 
+def batch_eval():
+    """对病例库逐例运行分析，与人工标注的期望结果比对。"""
+    data = load_cases()
+    rows = []
+    for c in data['cases']:
+        r = analyze({'patient': c.get('patient') or {}, 'question': c.get('question') or ''})
+        e = c.get('expect') or {}
+        crs = r['grading']['crs']['grade']
+        icans = r['grading']['icans']['grade']
+        stage_ok = r['stage'] == e.get('stage')
+        crs_ok = crs == e.get('crs')
+        icans_ok = icans == e.get('icans')
+        rows.append({
+            'id': c['id'],
+            'name': c['name'],
+            'expect': e,
+            'got': {'stage': r['stage'], 'dday': r['dday'], 'crs': crs, 'icans': icans},
+            'stage_ok': stage_ok,
+            'crs_ok': crs_ok,
+            'icans_ok': icans_ok,
+            'passed': stage_ok and crs_ok and icans_ok,
+        })
+    total = len(rows)
+    return {
+        'rows': rows,
+        'total': total,
+        'passed': sum(1 for x in rows if x['passed']),
+        'stage_ok': sum(1 for x in rows if x['stage_ok']),
+        'crs_ok': sum(1 for x in rows if x['crs_ok']),
+        'icans_ok': sum(1 for x in rows if x['icans_ok']),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, obj, ctype='application/json; charset=utf-8'):
         body = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode('utf-8')
@@ -222,13 +261,37 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path in ('/', '/index.html'):
             fp = os.path.join(BASE, 'frontend', 'index.html')
             with open(fp, 'rb') as f:
                 self._send(200, f.read(), 'text/html; charset=utf-8')
         elif path == '/api/case':
-            self._send(200, load_json('case_d7.json'))
+            data = load_cases()
+            cid = None
+            for kv in (parsed.query or '').split('&'):
+                if kv.startswith('id='):
+                    cid = kv[3:]
+            chosen = None
+            for c in data['cases']:
+                if c['id'] == cid:
+                    chosen = c
+                    break
+            if chosen is None:
+                for c in data['cases']:
+                    if c['id'] == data.get('default'):
+                        chosen = c
+                        break
+            if chosen is None:
+                chosen = data['cases'][0]
+            self._send(200, {'id': chosen['id'], 'name': chosen['name'],
+                             'patient': chosen['patient'], 'question': chosen.get('question', ''),
+                             'expect': chosen.get('expect')})
+        elif path == '/api/cases':
+            data = load_cases()
+            self._send(200, {'default': data.get('default'),
+                             'cases': [{'id': c['id'], 'name': c['name']} for c in data['cases']]})
         elif path == '/api/stages':
             self._send(200, {'stages': STAGES})
         else:
@@ -244,6 +307,14 @@ class Handler(BaseHTTPRequestHandler):
             payload = {}
         if path == '/api/analyze':
             self._send(200, analyze(payload))
+        elif path == '/api/extract':
+            text = payload.get('text') or ''
+            result = extract(text)
+            patient = result['patient']
+            result['missing'] = collect_missing(patient)
+            self._send(200, result)
+        elif path == '/api/batch':
+            self._send(200, batch_eval())
         elif path == '/api/grade/crs':
             g, r, e = grade_crs(payload.get('vitals') or {})
             self._send(200, {'grade': g, 'reason': r, 'evidence': e})

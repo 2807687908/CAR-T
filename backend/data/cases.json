@@ -1,0 +1,303 @@
+{
+  "default": "C06",
+  "cases": [
+    {
+      "id": "C01",
+      "name": "尚未采淋（新诊断评估期）",
+      "question": "当前处于哪个阶段，接下来该做什么？",
+      "expect": {"stage": "筛选与采淋", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 01",
+        "sex": "男",
+        "age": 62,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型），初诊，拟行 CAR-T 治疗",
+        "now": "2026-09-20",
+        "vitals": {"temp": 36.5, "hr": 78, "sbp": 122, "dbp": 76, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 5.2, "anc": 3.1, "hb": 102, "plt": 168, "crp": 4, "ferritin": 320},
+        "notes": "已完成基线评估，尚未进行白细胞单采。"
+      }
+    },
+    {
+      "id": "C02",
+      "name": "已完成采淋，等待清淋",
+      "question": "当前处于哪个阶段，桥接治疗结束后要注意什么？",
+      "expect": {"stage": "桥接与清淋", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 02",
+        "sex": "女",
+        "age": 57,
+        "diagnosis": "多发性骨髓瘤（λ 轻链型），复发难治，既往 3 线治疗",
+        "apheresis_date": "2026-09-28",
+        "now": "2026-10-05",
+        "vitals": {"temp": 36.8, "hr": 82, "sbp": 118, "dbp": 72, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 4.6, "anc": 2.4, "hb": 96, "plt": 132, "crp": 8, "ferritin": 480},
+        "notes": "单采已完成，正在评估桥接方案，尚未开始清淋。"
+      }
+    },
+    {
+      "id": "C03",
+      "name": "清淋中，等待回输",
+      "question": "当前处于哪个阶段，清淋期间需要监测什么？",
+      "expect": {"stage": "桥接与清淋", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 03",
+        "sex": "男",
+        "age": 65,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型），复发难治，既往 4 线治疗",
+        "apheresis_date": "2026-09-28",
+        "bridging": "2026-10-01 至 2026-10-06",
+        "ld_start": "2026-10-15",
+        "now": "2026-10-17",
+        "vitals": {"temp": 37.2, "hr": 88, "sbp": 112, "dbp": 70, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 2.1, "anc": 0.9, "hb": 88, "plt": 76, "crp": 12, "ferritin": 610},
+        "notes": "氟达拉滨联合环磷酰胺清淋第 3 天，尚未回输。"
+      }
+    },
+    {
+      "id": "C04",
+      "name": "回输当日（D0）",
+      "question": "当前处于哪个阶段，回输当天要完成哪些核对？",
+      "expect": {"stage": "细胞回输", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 04",
+        "sex": "女",
+        "age": 54,
+        "diagnosis": "多发性骨髓瘤（κ 轻链型），复发难治，既往 3 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "ld_end": "2026-10-15",
+        "infusion_date": "2026-10-20",
+        "now": "2026-10-20",
+        "vitals": {"temp": 36.7, "hr": 80, "sbp": 116, "dbp": 74, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 0.9, "anc": 0.4, "hb": 92, "plt": 88, "crp": 6, "ferritin": 520},
+        "notes": "今日为实际回输日，已完成双人核对。"
+      }
+    },
+    {
+      "id": "C05",
+      "name": "D3 发热，无低血压低氧",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级，接下来该做什么？",
+      "expect": {"stage": "早期监测", "crs": 1, "icans": 0},
+      "patient": {
+        "name": "合成病例 05",
+        "sex": "男",
+        "age": 61,
+        "diagnosis": "多发性骨髓瘤（IgG λ 型），复发难治，既往 4 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-10-28",
+        "vitals": {"temp": 38.2, "hr": 96, "sbp": 112, "dbp": 70, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 0.6, "anc": 0.3, "hb": 86, "plt": 64, "crp": 58, "ferritin": 1420, "il6": 180, "pct": 0.16},
+        "notes": "回输后第 3 天出现发热，无低血压、无低氧，书写正常。"
+      }
+    },
+    {
+      "id": "C06",
+      "name": "D7 发热伴书写障碍",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级，接下来该做什么？",
+      "expect": {"stage": "早期监测", "crs": 1, "icans": 1},
+      "patient": {
+        "name": "合成病例（D7）",
+        "sex": "女",
+        "age": 59,
+        "diagnosis": "多发性骨髓瘤（κ 轻链型），复发难治，既往 4 线治疗",
+        "apheresis_date": "2026-10-03",
+        "bridging": "2026-10-04 至 2026-10-06",
+        "ld_start": "2026-10-20",
+        "ld_end": "2026-10-22",
+        "infusion_date": "2026-10-25",
+        "now": "2026-11-01",
+        "vitals": {"temp": 38.4, "hr": 104, "sbp": 106, "dbp": 64, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 9,
+        "ice_items": {"定向": "4/4", "命名": "3/3", "执行指令": "1/1", "注意力": "1/1", "书写": "0/1"},
+        "labs": {"wbc": 0.38, "anc": 0.18, "hb": 78, "plt": 42, "crp": 96, "ferritin": 2350, "il6": 420, "pct": 0.28},
+        "notes": "10 月 27 日曾发热 38.4 ℃，血培养阴性；11 月 1 日再次发热，伴乏力、轻微头痛，新出现书写句子不能完成。"
+      }
+    },
+    {
+      "id": "C07",
+      "name": "D5 低血压，未用升压药",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级，接下来该做什么？",
+      "expect": {"stage": "早期监测", "crs": 2, "icans": 0},
+      "patient": {
+        "name": "合成病例 07",
+        "sex": "男",
+        "age": 68,
+        "diagnosis": "多发性骨髓瘤（IgA κ 型），复发难治，既往 2 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-10-30",
+        "vitals": {"temp": 38.6, "hr": 112, "sbp": 86, "dbp": 54, "spo2": 96, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 0.5, "anc": 0.2, "hb": 82, "plt": 58, "crp": 132, "ferritin": 3100, "il6": 680},
+        "notes": "发热伴血压下降，补液后可维持，未使用升压药。"
+      }
+    },
+    {
+      "id": "C08",
+      "name": "D9 需一种升压药",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级？",
+      "expect": {"stage": "早期监测", "crs": 3, "icans": 0},
+      "patient": {
+        "name": "合成病例 08",
+        "sex": "女",
+        "age": 63,
+        "diagnosis": "多发性骨髓瘤（κ 轻链型），复发难治，既往 5 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-11-03",
+        "vitals": {"temp": 38.9, "hr": 124, "sbp": 78, "dbp": 48, "spo2": 95, "o2_support": "无", "vasopressors": 1},
+        "ice_score": 10,
+        "labs": {"wbc": 0.4, "anc": 0.15, "hb": 74, "plt": 38, "crp": 186, "ferritin": 4200, "il6": 1100},
+        "notes": "持续发热，去甲肾上腺素维持血压，神志清楚。"
+      }
+    },
+    {
+      "id": "C09",
+      "name": "D4 需高流量氧疗",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级？",
+      "expect": {"stage": "早期监测", "crs": 3, "icans": 0},
+      "patient": {
+        "name": "合成病例 09",
+        "sex": "男",
+        "age": 71,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型），复发难治，既往 3 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-10-29",
+        "vitals": {"temp": 38.5, "hr": 118, "sbp": 104, "dbp": 66, "spo2": 88, "o2_support": "高流量", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 0.6, "anc": 0.3, "hb": 80, "plt": 52, "crp": 148, "ferritin": 3600, "il6": 890},
+        "notes": "发热伴呼吸困难，需高流量氧疗，血压尚可维持。"
+      }
+    },
+    {
+      "id": "C10",
+      "name": "D6 需两种升压药",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级？",
+      "expect": {"stage": "早期监测", "crs": 4, "icans": 0},
+      "patient": {
+        "name": "合成病例 10",
+        "sex": "女",
+        "age": 66,
+        "diagnosis": "多发性骨髓瘤（λ 轻链型），复发难治，既往 4 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-10-31",
+        "vitals": {"temp": 39.0, "hr": 132, "sbp": 70, "dbp": 42, "spo2": 92, "o2_support": "无", "vasopressors": 2},
+        "ice_score": 10,
+        "labs": {"wbc": 0.3, "anc": 0.1, "hb": 70, "plt": 30, "crp": 220, "ferritin": 5800, "il6": 1600},
+        "notes": "休克状态，去甲肾上腺素联合血管加压素维持血压。"
+      }
+    },
+    {
+      "id": "C11",
+      "name": "M1 疗效随访（D31）",
+      "question": "当前处于哪个阶段，这个阶段要查哪些项目？",
+      "expect": {"stage": "疗效随访", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 11",
+        "sex": "男",
+        "age": 58,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型），CAR-T 后第 1 月，评价疗效",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-11-25",
+        "vitals": {"temp": 36.6, "hr": 76, "sbp": 120, "dbp": 78, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 3.4, "anc": 1.8, "hb": 108, "plt": 126, "crp": 5, "ferritin": 620, "m_protein": 4.2, "sfLC": 38},
+        "notes": "已完成 M1 复查，无发热及神经系统症状。"
+      }
+    },
+    {
+      "id": "C12",
+      "name": "D10 神经症状加重（ICE 4 分）",
+      "question": "当前处于哪个阶段，CRS 和 ICANS 分别几级？",
+      "expect": {"stage": "早期监测", "crs": 0, "icans": 2},
+      "patient": {
+        "name": "合成病例 12",
+        "sex": "女",
+        "age": 60,
+        "diagnosis": "多发性骨髓瘤（κ 轻链型），复发难治，既往 3 线治疗",
+        "apheresis_date": "2026-09-26",
+        "ld_start": "2026-10-13",
+        "infusion_date": "2026-10-25",
+        "now": "2026-11-04",
+        "vitals": {"temp": 36.8, "hr": 92, "sbp": 110, "dbp": 68, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 4,
+        "ice_items": {"定向": "2/4", "命名": "2/3", "执行指令": "0/1", "注意力": "0/1", "书写": "0/1"},
+        "labs": {"wbc": 1.2, "anc": 0.6, "hb": 84, "plt": 68, "crp": 42, "ferritin": 1800},
+        "notes": "无发热，出现嗜睡与定向力下降，ICE 4 分。"
+      }
+    },
+    {
+      "id": "C13",
+      "name": "M6 疗效随访（D190）",
+      "question": "当前处于哪个阶段，随访要关注什么？",
+      "expect": {"stage": "疗效随访", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 13",
+        "sex": "男",
+        "age": 64,
+        "diagnosis": "多发性骨髓瘤（IgG λ 型），CAR-T 后 6 个月，持续缓解",
+        "apheresis_date": "2026-05-10",
+        "ld_start": "2026-05-27",
+        "infusion_date": "2026-06-08",
+        "now": "2026-12-15",
+        "vitals": {"temp": 36.5, "hr": 74, "sbp": 124, "dbp": 80, "spo2": 99, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 4.1, "anc": 2.6, "hb": 116, "plt": 148, "crp": 3, "ferritin": 410, "m_protein": 1.8, "sfLC": 22},
+        "notes": "门诊随访，无发热，免疫球蛋白逐步恢复。"
+      }
+    },
+    {
+      "id": "C14",
+      "name": "回输后 2 年余（长期随访）",
+      "question": "当前处于哪个阶段，长期随访需要记录什么？",
+      "expect": {"stage": "长期随访", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "合成病例 14",
+        "sex": "女",
+        "age": 56,
+        "diagnosis": "多发性骨髓瘤（κ 轻链型），CAR-T 后 2 年余，持续缓解",
+        "apheresis_date": "2024-03-10",
+        "ld_start": "2024-03-27",
+        "infusion_date": "2024-04-08",
+        "now": "2026-10-01",
+        "vitals": {"temp": 36.6, "hr": 72, "sbp": 118, "dbp": 76, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"wbc": 4.8, "anc": 3.0, "hb": 122, "plt": 176, "crp": 2, "ferritin": 260, "m_protein": 0, "sfLC": 18},
+        "notes": "每 6 个月随访一次，目前无复发证据。"
+      }
+    },
+    {
+      "id": "C15",
+      "name": "真实病例脱敏（资料1）：临床试验筛选评估期",
+      "question": "当前处于哪个阶段，还缺哪些资料才能进入下一步？",
+      "expect": {"stage": "筛选与采淋", "crs": 0, "icans": null},
+      "source": "资料1 入院记录（2025-10-20），已脱敏：删除姓名、住院号、医院与医生信息",
+      "patient": {
+        "name": "脱敏病例（真实来源）",
+        "sex": "女",
+        "age": 61,
+        "diagnosis": "多发性骨髓瘤（轻链型，仅游离轻链可测），DS ⅢA 期，伴全身多发骨质破坏",
+        "now": "2025-10-21",
+        "vitals": {"temp": 36.3, "hr": 107, "sbp": 128, "dbp": 88, "o2_support": "无", "vasopressors": 0},
+        "ice_score": null,
+        "labs": {"sflc_k": 12843, "sflc_l": 7.76, "sflc_ratio": 1655.026},
+        "notes": "既往多线治疗（含自体移植、多方案化疗及双抗），本次入院为细胞治疗临床试验筛选评估，入院当日签署知情同意，次日出院等待筛选结果；未行白细胞单采，未做 ICE 评分，无发热。"
+      }
+    }
+  ]
+}
