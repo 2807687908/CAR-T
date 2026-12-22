@@ -46,8 +46,15 @@ NUM_FIELDS = [
 ]
 
 BP_RE = re.compile(r'(\d{2,3})\s*/\s*(\d{2,3})\s*mmHg')
-# 相对治疗日表述，如"回输后第 7 天"
-REL_DAY_RE = re.compile(r'回输后第?\s*(\d+)\s*天')
+
+# 相对治疗日表述：(锚点字段, 正则, 天数偏移, 依据里的起点名称)
+# 回输后第 7 天 = 回输日 + 7；采淋后第 5 天 = 采淋日 + 5；
+# 清淋第 3 天按清淋开始当天算第 1 天，即 +2，与上面两种口径相差一天。
+REL_DAY_RULES = [
+    ('infusion_date', re.compile(r'回输后第?\s*(\d+)\s*天'), 0, '回输日'),
+    ('apheresis_date', re.compile(r'(?:采淋|单采|采集)后第?\s*(\d+)\s*天'), 0, '采淋日'),
+    ('ld_start', re.compile(r'清淋第?\s*(\d+)\s*天'), -1, '清淋开始日'),
+]
 
 # ---- 大模型输出的字段白名单 ----
 PATIENT_KEYS = ('name', 'sex', 'age', 'diagnosis', 'apheresis_date', 'ld_start',
@@ -93,23 +100,31 @@ def set_path(target, path, value):
 
 
 def _derive_now(patient, text):
-    """now 缺失时用原文的相对天数从回输日推算，返回依据片段；算不出返回 None。
+    """now 缺失时用原文的相对天数从对应治疗日推算，返回依据片段；算不出返回 None。
 
     模型常把"回输后第 7 天"直接当 now 返回，日期校验会丢弃它。
     now 一空上层就退回系统当天日期，治疗日与阶段判定随之出错，
     所以必须在这里补上，并在依据里注明是推算值。
+    三个起点的口径不同：回输后、采淋后按 +N；清淋第 N 天按 +N-1。
     """
-    if patient.get('now') or not patient.get('infusion_date'):
+    if patient.get('now'):
         return None
-    m = REL_DAY_RE.search(text or '')
-    if not m:
-        return None
-    try:
-        d0 = datetime.strptime(patient['infusion_date'], '%Y-%m-%d')
-    except ValueError:
-        return None
-    patient['now'] = (d0 + timedelta(days=int(m.group(1)))).strftime('%Y-%m-%d')
-    return '%s（由回输日推算）' % m.group(0)
+    for field, rx, offset, label in REL_DAY_RULES:
+        if not patient.get(field):
+            continue
+        m = rx.search(text or '')
+        if not m:
+            continue
+        try:
+            d0 = datetime.strptime(patient[field], '%Y-%m-%d')
+        except ValueError:
+            continue
+        days = int(m.group(1)) + offset
+        if days < 0:
+            continue
+        patient['now'] = (d0 + timedelta(days=days)).strftime('%Y-%m-%d')
+        return '%s（由%s推算）' % (m.group(0), label)
+    return None
 
 
 def extract_by_rule(text):
@@ -217,14 +232,16 @@ def _chat_url(base_url):
     return url + '/chat/completions'
 
 
-def _post_chat(cfg, text):
+def chat(system, user, temperature=0):
+    """通用的 OpenAI 兼容对话调用，抽取层与对照实验共用。"""
+    cfg = llm_config()
+    if not cfg['ready']:
+        raise RuntimeError('未配置 LLM_BASE_URL / LLM_MODEL')
     body = json.dumps({
         'model': cfg['model'],
-        'messages': [
-            {'role': 'system', 'content': SYSTEM_PROMPT},
-            {'role': 'user', 'content': '病历文本：\n' + (text or '')},
-        ],
-        'temperature': 0,
+        'messages': [{'role': 'system', 'content': system},
+                     {'role': 'user', 'content': user}],
+        'temperature': temperature,
         'stream': False,
     }).encode('utf-8')
     req = urlrequest.Request(_chat_url(cfg['base_url']), data=body, method='POST')
@@ -234,6 +251,15 @@ def _post_chat(cfg, text):
     with urlrequest.urlopen(req, timeout=cfg['timeout']) as resp:
         data = json.loads(resp.read().decode('utf-8', 'replace'))
     return data['choices'][0]['message']['content']
+
+
+def extract_by_llm(text):
+    """调用 OpenAI 兼容接口抽取；任何异常都由 extract() 统一处理。"""
+    content = chat(SYSTEM_PROMPT, '病历文本：\n' + (text or ''))
+    patient, evidence, warnings = validate_llm_output(_loads_json(content), text)
+    return {'patient': patient, 'evidence': evidence, 'warnings': warnings,
+            'extractor': 'llm', 'model': llm_config()['model'],
+            'fallback': False, 'fallback_reason': None}
 
 
 def _loads_json(content):
@@ -379,13 +405,10 @@ def validate_llm_output(obj, text=''):
 
 def extract_by_llm(text):
     """调用 OpenAI 兼容接口抽取；任何异常都由 extract() 统一处理。"""
-    cfg = llm_config()
-    if not cfg['ready']:
-        raise RuntimeError('未配置 LLM_BASE_URL / LLM_MODEL')
-    content = _post_chat(cfg, text)
+    content = chat(SYSTEM_PROMPT, '病历文本：\n' + (text or ''))
     patient, evidence, warnings = validate_llm_output(_loads_json(content), text)
     return {'patient': patient, 'evidence': evidence, 'warnings': warnings,
-            'extractor': 'llm', 'model': cfg['model'],
+            'extractor': 'llm', 'model': llm_config()['model'],
             'fallback': False, 'fallback_reason': None}
 
 
@@ -416,3 +439,91 @@ def extract(text, mode=None):
     except Exception as e:  # 演示场景下任何失败都不应让页面挂掉
         reason = '%s: %s' % (type(e).__name__, e)
         return _rule_result(text, '大模型抽取失败，已自动回退（%s）' % reason[:120])
+
+
+# ---------------- 双路抽取对比 ----------------
+
+# 表格展示顺序，未列出的字段按字母序追加
+COMPARE_ORDER = [
+    'apheresis_date', 'ld_start', 'infusion_date', 'now',
+    'sex', 'age', 'diagnosis', 'ice_score',
+    'vitals.temp', 'vitals.hr', 'vitals.sbp', 'vitals.dbp',
+    'vitals.spo2', 'vitals.o2_support', 'vitals.vasopressors',
+    'labs.wbc', 'labs.anc', 'labs.hb', 'labs.plt',
+    'labs.crp', 'labs.ferritin', 'labs.il6',
+]
+
+
+def flatten_fields(patient):
+    """把嵌套的 patient 打平成 字段路径 -> 值，便于逐字段比对。"""
+    out = {}
+    for k, v in (patient or {}).items():
+        if isinstance(v, dict):
+            for sub, sv in v.items():
+                out['%s.%s' % (k, sub)] = sv
+        else:
+            out[k] = v
+    return out
+
+
+def _same(a, b):
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-9
+    if isinstance(a, str) and isinstance(b, str):
+        return a.strip() == b.strip()
+    return a == b
+
+
+# 规则版会给升压药补默认 0，模型版原文没写就留空；0 与"未提"临床等价
+IMPLICIT_ZERO = ('vitals.vasopressors',)
+
+
+def diff_fields(rule_patient, llm_patient):
+    """逐字段比对两版抽取结果，返回差异行与统计。"""
+    a = flatten_fields(rule_patient)
+    b = flatten_fields(llm_patient)
+    paths = [p for p in COMPARE_ORDER if p in a or p in b]
+    paths += sorted(p for p in set(a) | set(b) if p not in COMPARE_ORDER)
+
+    rows = []
+    for p in paths:
+        in_a, in_b = p in a, p in b
+        if in_a and in_b:
+            status = '一致' if _same(a[p], b[p]) else '冲突'
+        elif p in IMPLICIT_ZERO and not (a.get(p) or b.get(p)):
+            status = '一致'
+        elif in_a:
+            status = '仅规则'
+        else:
+            status = '仅模型'
+        rows.append({'field': p, 'rule': a.get(p), 'llm': b.get(p), 'status': status})
+
+    summary = {'total': len(rows)}
+    for s in ('一致', '冲突', '仅规则', '仅模型'):
+        summary[s] = sum(1 for r in rows if r['status'] == s)
+    return rows, summary
+
+
+def compare_extraction(text):
+    """同一段文本分别走规则版与大模型版，返回两侧结果与逐字段差异。"""
+    rule = extract(text, 'rule')
+    llm = extract(text, 'llm')
+    available = not llm.get('fallback')
+
+    if available:
+        rows, summary = diff_fields(rule['patient'], llm['patient'])
+    else:
+        rows = []
+        summary = {'total': 0, '一致': 0, '冲突': 0, '仅规则': 0, '仅模型': 0}
+
+    return {
+        'text': text,
+        'rule': {'patient': rule['patient'], 'evidence': rule['evidence'],
+                 'warnings': rule['warnings']},
+        'llm': {'patient': llm['patient'], 'evidence': llm['evidence'],
+                'warnings': llm['warnings'], 'model': llm.get('model')},
+        'llm_available': available,
+        'llm_reason': llm.get('fallback_reason'),
+        'rows': rows,
+        'summary': summary,
+    }

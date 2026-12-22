@@ -1,0 +1,132 @@
+{
+  "default": "V01",
+  "intro": "独立边界验证集：全部为人工构造的合成病例，与 data/cases.json 的 15 例无任何重叠。选取的是分级阈值取等号、阶段天数取等号、资料缺失三类边界，只用于报告结果，不参与任何调参。",
+  "cases": [
+    {
+      "id": "V01",
+      "name": "体温正好 38.0 ℃（发热阈值取等号）",
+      "question": "当前处于哪个阶段，发热需要排查什么？",
+      "expect": {"stage": "早期监测", "crs": 1, "icans": 0},
+      "patient": {
+        "name": "边界病例 01",
+        "sex": "男",
+        "age": 63,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型），复发难治",
+        "infusion_date": "2026-11-01",
+        "now": "2026-11-04",
+        "vitals": {"temp": 38.0, "hr": 92, "sbp": 110, "dbp": 68, "spo2": 96, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"anc": 0.4, "plt": 88, "crp": 32, "ferritin": 760},
+        "notes": "体温正好 38.0 ℃，无低血压、无低氧，ICE 10 分。"
+      }
+    },
+    {
+      "id": "V02",
+      "name": "收缩压正好 90 mmHg（低血压阈值取等号）",
+      "question": "当前 CRS 分级如何，需要注意什么？",
+      "expect": {"stage": "早期监测", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "边界病例 02",
+        "sex": "女",
+        "age": 58,
+        "diagnosis": "多发性骨髓瘤（λ 轻链型）",
+        "infusion_date": "2026-11-01",
+        "now": "2026-11-06",
+        "vitals": {"temp": 37.2, "hr": 96, "sbp": 90, "dbp": 58, "spo2": 95, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"anc": 0.5, "plt": 74, "crp": 18, "ferritin": 640},
+        "notes": "体温未达 38 ℃，收缩压正好 90 mmHg，未用升压药。"
+      }
+    },
+    {
+      "id": "V03",
+      "name": "ICE 7 分（ICANS 1 级下沿）",
+      "question": "当前 ICANS 分级如何？",
+      "expect": {"stage": "早期监测", "crs": 0, "icans": 1},
+      "patient": {
+        "name": "边界病例 03",
+        "sex": "男",
+        "age": 61,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型）",
+        "infusion_date": "2026-11-01",
+        "now": "2026-11-09",
+        "vitals": {"temp": 36.9, "hr": 88, "sbp": 116, "dbp": 72, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 7,
+        "labs": {"anc": 0.7, "plt": 96, "crp": 22, "ferritin": 700},
+        "notes": "ICE 7 分，书写稍慢，无明显定向障碍。"
+      }
+    },
+    {
+      "id": "V04",
+      "name": "ICE 6 分（ICANS 2 级上沿）",
+      "question": "当前 ICANS 分级如何？",
+      "expect": {"stage": "早期监测", "crs": 0, "icans": 2},
+      "patient": {
+        "name": "边界病例 04",
+        "sex": "女",
+        "age": 55,
+        "diagnosis": "多发性骨髓瘤（λ 轻链型），既往 2 线治疗",
+        "infusion_date": "2026-11-01",
+        "now": "2026-11-13",
+        "vitals": {"temp": 37.0, "hr": 90, "sbp": 112, "dbp": 70, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 6,
+        "labs": {"anc": 0.6, "plt": 84, "crp": 26, "ferritin": 820},
+        "notes": "ICE 6 分，轻度失语，能遵从指令。"
+      }
+    },
+    {
+      "id": "V05",
+      "name": "回输后 D28（早期监测上沿）",
+      "question": "当前处于哪个阶段？",
+      "expect": {"stage": "早期监测", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "边界病例 05",
+        "sex": "男",
+        "age": 66,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型）",
+        "infusion_date": "2026-11-01",
+        "now": "2026-11-29",
+        "vitals": {"temp": 36.6, "hr": 80, "sbp": 118, "dbp": 74, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"anc": 1.8, "plt": 134, "crp": 6, "ferritin": 410},
+        "notes": "血象开始恢复，无发热，无神经症状。"
+      }
+    },
+    {
+      "id": "V06",
+      "name": "回输后 D29（疗效随访下沿）",
+      "question": "当前处于哪个阶段，接下来该做什么？",
+      "expect": {"stage": "疗效随访", "crs": 0, "icans": 0},
+      "patient": {
+        "name": "边界病例 06",
+        "sex": "女",
+        "age": 59,
+        "diagnosis": "多发性骨髓瘤（λ 轻链型）",
+        "infusion_date": "2026-11-01",
+        "now": "2026-11-30",
+        "vitals": {"temp": 36.7, "hr": 78, "sbp": 120, "dbp": 76, "spo2": 98, "o2_support": "无", "vasopressors": 0},
+        "ice_score": 10,
+        "labs": {"anc": 2.1, "plt": 142, "crp": 5, "ferritin": 380},
+        "notes": "无发热，血象恢复，进入计划疗效随访。"
+      }
+    },
+    {
+      "id": "V07",
+      "name": "清淋第 1 天且无 ICE 评分（阶段与缺资料）",
+      "question": "当前处于哪个阶段，还缺哪些资料？",
+      "expect": {"stage": "桥接与清淋", "crs": 0, "icans": null},
+      "patient": {
+        "name": "边界病例 07",
+        "sex": "男",
+        "age": 64,
+        "diagnosis": "多发性骨髓瘤（IgG κ 型），既往 3 线治疗",
+        "apheresis_date": "2026-09-28",
+        "ld_start": "2026-10-15",
+        "now": "2026-10-15",
+        "vitals": {"temp": 37.0, "hr": 84, "sbp": 112, "dbp": 70, "spo2": 97, "o2_support": "无", "vasopressors": 0},
+        "labs": {"anc": 1.6, "plt": 118, "crp": 10, "ferritin": 520},
+        "notes": "今日为清淋第 1 天，尚未回输，本次未做 ICE 评分。"
+      }
+    }
+  ]
+}

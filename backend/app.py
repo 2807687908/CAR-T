@@ -14,7 +14,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 
-from extract import extract, extractor_status
+from extract import compare_extraction, extract, extractor_status
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, 'data')
@@ -154,7 +154,11 @@ def collect_missing(p):
 
 
 def retrieve(query, kb):
-    """极简检索：按关键词命中数与词频排序，返回带出处的片段。"""
+    """极简检索：按关键词命中数与词频排序，返回带出处的片段。
+
+    标注 always 的基础条目始终随检索结果返回，避免阴性判定基准
+    因提问措辞不同而被漏召回。
+    """
     q = query or ''
     tokens = [t for t in re.split(r'[\s，,。；;、]+', q) if t]
     scored = []
@@ -170,7 +174,14 @@ def retrieve(query, kb):
         if score:
             scored.append((score, item))
     scored.sort(key=lambda x: -x[0])
-    return [s[1] for s in scored[:3]]
+
+    hits = [s[1] for s in scored[:3]]
+    seen = set(i.get('id') for i in hits)
+    for item in kb:
+        if item.get('always') and item.get('id') not in seen:
+            hits.append(item)
+            seen.add(item.get('id'))
+    return hits[:4]
 
 
 def analyze(payload):
@@ -324,6 +335,8 @@ class Handler(BaseHTTPRequestHandler):
             patient = result['patient']
             result['missing'] = collect_missing(patient)
             self._send(200, result)
+        elif path == '/api/extract/compare':
+            self._send(200, compare_extraction(payload.get('text') or ''))
         elif path == '/api/batch':
             self._send(200, batch_eval())
         elif path == '/api/grade/crs':

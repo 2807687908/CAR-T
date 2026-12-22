@@ -62,6 +62,7 @@
   .warn li::marker{color:#B5442E;}
   .muted{color:var(--muted);font-size:12px;}
   .empty{color:var(--muted);padding:40px 0;text-align:center;}
+  .scrollbox{max-height:320px;overflow:auto;}
 </style>
 </head>
 <body>
@@ -103,7 +104,36 @@
       <button class="ghost" @click="runExtract" :disabled="extracting">
         {{ extracting ? '抽取中…' : '抽取并填入病例' }}
       </button>
+      <button class="ghost" @click="runCompare" :disabled="comparing || !llmReady"
+              :title="llmReady ? '' : '需要先配置大模型接口'">
+        {{ comparing ? '对比中…' : '双路对比（规则 vs 大模型）' }}
+      </button>
       <p class="muted" style="margin:8px 0 0;">{{ modeLine }}</p>
+
+      <div class="block" v-if="comparison">
+        <h3>双路抽取差异</h3>
+        <p class="muted" style="margin:0 0 8px;" v-if="!comparison.llm_available">
+          大模型侧不可用：{{ comparison.llm_reason || '未知原因' }}
+        </p>
+        <template v-else>
+          <p class="muted" style="margin:0 0 8px;">
+            共 {{ comparison.summary.total }} 个字段：一致 {{ comparison.summary['一致'] }}，
+            冲突 {{ comparison.summary['冲突'] }}，仅规则 {{ comparison.summary['仅规则'] }}，
+            仅模型 {{ comparison.summary['仅模型'] }}
+          </p>
+          <div class="scrollbox">
+            <table>
+              <tr><th>字段</th><th>规则版</th><th>大模型版</th><th>结论</th></tr>
+              <tr v-for="row in comparison.rows" :key="row.field">
+                <td>{{ row.field }}</td>
+                <td>{{ fmtVal(row.rule) }}</td>
+                <td>{{ fmtVal(row.llm) }}</td>
+                <td :class="statusClass(row.status)">{{ row.status }}</td>
+              </tr>
+            </table>
+          </div>
+        </template>
+      </div>
 
       <div class="block" v-if="extraction">
         <h3>抽取依据（原文片段）</h3>
@@ -237,6 +267,8 @@ createApp({
       extractText: '',
       extraction: null,
       extracting: false,
+      comparing: false,
+      comparison: null,
       mode: 'rule',
       llmReady: false,
       llmModel: null,
@@ -264,6 +296,14 @@ createApp({
   methods: {
     gradeText(g) {
       return (g === null || g === undefined) ? '无法判定' : g + ' 级';
+    },
+    fmtVal(v) {
+      return (v === null || v === undefined) ? '—' : String(v);
+    },
+    statusClass(s) {
+      if (s === '冲突') return 'bad';
+      if (s === '一致') return 'ok';
+      return '';
     },
     async init() {
       try {
@@ -343,6 +383,27 @@ createApp({
         this.lastHint = '抽取失败：' + e.message;
       } finally {
         this.extracting = false;
+      }
+    },
+    async runCompare() {
+      if (!this.extractText.trim()) {
+        this.lastHint = '请先在文本框里粘贴一段病历文本';
+        return;
+      }
+      this.comparing = true;
+      this.comparison = null;
+      try {
+        const res = await fetch('/api/extract/compare', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({text: this.extractText})
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        this.comparison = await res.json();
+      } catch (e) {
+        this.lastHint = '对比失败：' + e.message;
+      } finally {
+        this.comparing = false;
       }
     },
     async runBatch() {
