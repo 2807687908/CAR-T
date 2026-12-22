@@ -183,6 +183,85 @@ def pct(n, total):
     return '%.1f%%' % (100.0 * n / total) if total else '—'
 
 
+# ---- 回归门禁与重复性（v1.7） ----
+# 阈值按"重复运行观测到的下限再留一例余量"设定：G3 是确定性管线要求满分，
+# G2/G4 含模型调用，按 85%/80% 设下限；G1 只作对照基线，不设阈值。
+GATE_RATIO = {'G2': 85, 'G3': 100, 'G4': 80}
+
+
+def need(total, ratio):
+    """按百分比向上取整，避免 12.75 被截断成 12。"""
+    return (ratio * total + 99) // 100
+
+
+def parse_args(argv):
+    """解析参数：病例文件名（默认 cases.json）、--check、--repeat N。"""
+    name, repeat, check = 'cases.json', 1, False
+    args = list(argv[1:])
+    i = 0
+    while i < len(args):
+        a = (args[i] or '').strip()
+        if a == '--check':
+            check = True
+        elif a == '--repeat':
+            i += 1
+            try:
+                repeat = max(1, int(args[i]))
+            except (IndexError, ValueError):
+                repeat = 2
+        elif a.startswith('--repeat='):
+            try:
+                repeat = max(1, int(a.split('=', 1)[1]))
+            except ValueError:
+                repeat = 2
+        elif a:
+            name = a
+        i += 1
+    return name, repeat, check
+
+
+def print_repeat(runs, total):
+    """连跑多次的结果区间，用于判断模型侧波动幅度。"""
+    print('## 重复性（连跑 %d 次）' % len(runs))
+    print()
+    print('| 组别 | 各次整例通过 | 区间 |')
+    print('| --- | --- | --- |')
+    for key, label in GROUPS:
+        vals = [score(rows, key)[0] for rows in runs]
+        lo, hi = min(vals), max(vals)
+        span = ('%d/%d（稳定）' % (lo, total)) if lo == hi else ('%d—%d/%d' % (lo, hi, total))
+        print('| %s %s | %s | %s |' % (
+            key, label, '、'.join('%d/%d' % (v, total) for v in vals), span))
+    print()
+    print('说明：上表逐例对照取自最后一次运行。`temperature=0` 只是贪心解码，'
+          '服务端仍可能因批处理、量化或版本更新让个别病例翻转，因此报告区间而非单点。')
+    print()
+
+
+def print_gate(runs, total):
+    """回归门禁：任一设阈值的组别低于下限即判定未通过，主程序据此返回非零退出码。"""
+    print('## 回归门禁')
+    print()
+    print('| 组别 | 各次最低 | 阈值 | 结论 |')
+    print('| --- | --- | --- | --- |')
+    ok = True
+    for key, label in GROUPS:
+        worst = min(score(rows, key)[0] for rows in runs)
+        ratio = GATE_RATIO.get(key)
+        if ratio is None:
+            print('| %s %s | %d/%d | 不设（对照基线） | — |' % (key, label, worst, total))
+            continue
+        limit = need(total, ratio)
+        passed = worst >= limit
+        ok = ok and passed
+        print('| %s %s | %d/%d | %s%d/%d | %s |' % (
+            key, label, worst, total, '=' if ratio == 100 else '≥', limit, total,
+            '通过' if passed else '未通过'))
+    print()
+    print('门禁结果：%s' % ('通过' if ok else '未通过（存在低于阈值的组别）'))
+    return ok
+
+
 def show(g):
     return '—' if g is None else str(g)
 
@@ -211,15 +290,23 @@ def main():
     if (sys.stdout.encoding or '').lower() not in ('utf-8', 'utf8'):
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 
-    # 可选参数指定病例文件名（默认 cases.json），用于跑独立验证集
-    name = (sys.argv[1] if len(sys.argv) > 1 else 'cases.json').strip() or 'cases.json'
+    # 可选参数：病例文件名（默认 cases.json）、--repeat N、--check
+    name, repeat, check = parse_args(sys.argv)
 
     if not llm_config()['ready']:
         print('未配置 LLM_BASE_URL / LLM_MODEL，无法评测 G1、G2、G4。')
         print('请先设置这三个变量（参考 README 的“配置”一节）后重跑。')
+        if check:
+            print('门禁未执行：模型侧不可用。')
+            sys.exit(2)
         return
 
-    rows = evaluate(load_json(name))
+    runs = []
+    for k in range(repeat):
+        if repeat > 1:
+            print('第 %d/%d 次评测' % (k + 1, repeat), file=sys.stderr)
+        runs.append(evaluate(load_json(name)))
+    rows = runs[-1]
     total = len(rows)
 
     print()
@@ -247,6 +334,13 @@ def main():
     print('说明：标 ✗ 表示与期望不一致；期望栏的 — 表示该病例本身没有该项资料'
           '（如未做 ICE 评分），此时两组都记为无法判定才算一致。')
     print('G3 与 G4 的差异来自抽取环节的误差传递，若两者一致，说明抽取未引入额外错误。')
+    print()
+
+    if repeat > 1:
+        print_repeat(runs, total)
+    if check:
+        if not print_gate(runs, total):
+            sys.exit(1)
 
 if __name__ == '__main__':
     main()
