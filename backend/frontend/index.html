@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>MM CAR-T 治疗智能体 · 原型</title>
+<style>
+  :root{
+    --green:#0F7B4F; --bg:#F5F6F8; --card:#FFFFFF; --line:#E1E4E9;
+    --text:#1F2328; --muted:#5B6169;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}
+  header{background:#fff;border-bottom:1px solid var(--line);padding:16px 28px;
+         display:flex;align-items:baseline;gap:14px;}
+  header h1{font-size:17px;margin:0;}
+  header span{color:var(--muted);font-size:12px;}
+  main{display:grid;grid-template-columns:390px 1fr;gap:18px;padding:18px 28px 40px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;}
+  .card h2{font-size:14px;margin:0 0 12px;font-weight:600;}
+  textarea{width:100%;height:330px;border:1px solid var(--line);border-radius:8px;padding:10px;
+           font:12px/1.6 Consolas,"Microsoft YaHei",monospace;resize:vertical;background:#FBFBFC;}
+  input[type=text]{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:13px;}
+  button{margin-top:10px;width:100%;background:var(--green);color:#fff;border:0;border-radius:8px;
+         padding:11px;font-size:14px;cursor:pointer;}
+  button:disabled{opacity:.6;cursor:default;}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px;}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
+  .stat .k{color:var(--muted);font-size:12px;}
+  .stat .v{font-size:20px;font-weight:600;margin-top:4px;}
+  .stat .v.green{color:var(--green);}
+  .block{margin-top:16px;}
+  .block h3{font-size:13px;margin:0 0 8px;font-weight:600;}
+  ul{margin:0;padding-left:18px;}
+  li{margin:3px 0;}
+  .pill{display:inline-block;border:1px solid var(--green);color:var(--green);
+        border-radius:999px;padding:1px 9px;font-size:12px;margin-right:6px;}
+  .cite{border-left:3px solid var(--green);background:#F7FBF9;padding:8px 10px;margin:8px 0;
+        border-radius:0 6px 6px 0;font-size:13px;}
+  .cite .src{color:var(--green);font-size:12px;font-weight:600;}
+  .warn li::marker{color:#B5442E;}
+  .muted{color:var(--muted);font-size:12px;}
+  .empty{color:var(--muted);padding:40px 0;text-align:center;}
+</style>
+</head>
+<body>
+<header>
+  <h1>多发性骨髓瘤CAR-T治疗智能体</h1>
+  <span>阶段判定 · 分级工具 · 证据检索</span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>① 病例输入</h2>
+    <textarea id="case"></textarea>
+    <h2 style="margin-top:14px;">② 提问</h2>
+    <input type="text" id="q" value="当前处于哪个阶段，CRS 和 ICANS 分别几级，接下来该做什么？">
+    <button id="go">开始分析</button>
+    <p class="muted" style="margin-top:8px;">演示数据为合成病例，不含真实患者信息。</p>
+  </section>
+
+  <section id="out">
+    <div class="empty">点击「开始分析」，查看阶段、分级、应做事项与引用。</div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+
+fetch('/api/case').then(r => r.json()).then(d => {
+  $('#case').value = JSON.stringify(d.patient, null, 2);
+  if (location.search.indexOf('auto') >= 0) setTimeout(() => $('#go').click(), 200);
+});
+
+$('#go').addEventListener('click', async () => {
+  const btn = $('#go');
+  btn.disabled = true; btn.textContent = '分析中…';
+  try {
+    let patient;
+    try { patient = JSON.parse($('#case').value); }
+    catch (e) { alert('病例 JSON 格式有误：' + e.message); return; }
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({patient, question: $('#q').value})
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const r = await res.json();
+    render(r);
+  } catch (err) {
+    $('#out').innerHTML = '<div class="card"><h2>连接失败</h2>' +
+      '<p style="margin:0 0 10px;">没有连上后端服务（' + err.message + '）。</p>' +
+      '<p class="muted" style="margin:0;">请确认：① 已在该目录下执行 <b>python app.py</b>；' +
+      '② 浏览器地址是 <b>http://127.0.0.1:8123</b>，而不是直接双击打开的 index.html 文件。</p></div>';
+  } finally {
+    btn.disabled = false; btn.textContent = '开始分析';
+  }
+});
+
+function render(r) {
+  const crs = r.grading.crs, ic = r.grading.icans;
+  const gradeText = g => (g === null ? '无法判定' : g + ' 级');
+  const list = (arr, cls) => arr.length
+      ? '<ul class="' + (cls || '') + '">' + arr.map(x => '<li>' + x + '</li>').join('') + '</ul>'
+      : '<p class="muted">无</p>';
+
+  const html = `
+    <div class="stats">
+      <div class="stat"><div class="k">当前阶段</div><div class="v green">${r.stage}</div></div>
+      <div class="stat"><div class="k">治疗日</div><div class="v">${r.dday}</div></div>
+      <div class="stat"><div class="k">分级结论</div>
+        <div class="v" style="font-size:15px;">CRS ${gradeText(crs.grade)}　ICANS ${gradeText(ic.grade)}</div></div>
+    </div>
+    <div class="card">
+      <h2>③ 结论</h2>
+      <p style="margin:0 0 10px;">${r.conclusion}</p>
+      <p class="muted" style="margin:0;">阶段依据：${r.stage_reason}</p>
+
+      <div class="block">
+        <h3>阶段应做事项</h3>
+        ${list(r.tasks)}
+      </div>
+
+      <div class="block">
+        <h3>分级依据</h3>
+        <p style="margin:0 0 4px;">CRS：<span class="pill">${gradeText(crs.grade)}</span>${crs.reason}</p>
+        <p style="margin:0;">ICANS：<span class="pill">${gradeText(ic.grade)}</span>${ic.reason}</p>
+      </div>
+
+      <div class="block">
+        <h3>风险与缺失</h3>
+        ${list(r.flags, 'warn')}
+        <p class="muted" style="margin:8px 0 4px;">缺少的资料：</p>
+        ${list(r.missing)}
+      </div>
+
+      <div class="block">
+        <h3>引用来源</h3>
+        ${r.citations.map(c => `<div class="cite"><div class="src">${c.source}（${c.id}）</div>${c.text}</div>`).join('')}
+      </div>
+    </div>`;
+  $('#out').innerHTML = html;
+}
+</script>
+</body>
+</html>
