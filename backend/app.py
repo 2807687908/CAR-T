@@ -8,6 +8,7 @@
 """
 
 import json
+import math
 import os
 import re
 from datetime import datetime
@@ -153,29 +154,97 @@ def collect_missing(p):
     return miss
 
 
+# ---- 证据检索：字二元 + TF-IDF 余弦（仅用标准库，无分词模型） ----
+# 中文不依赖分词词典，按相邻两字切分；英文缩写与数值整体成词。
+# 同义词先归一，避免“发烧/发热”被当成两个不相干的词。
+SYNONYMS = (
+    ('发烧', '发热'), ('高烧', '发热'), ('血压低', '低血压'),
+    ('中性粒细胞减少', '中性粒细胞缺乏'), ('吸氧', '氧疗'), ('氧气', '氧疗'),
+    ('神经系统', '神经'), ('神志', '意识'),
+)
+# 纯虚词组成的二元组不参与打分，避免“的级”“为 0”这类噪声词抬高分数。
+STOP_CHARS = frozenset('的了在为是与及或和中等其该此则并按可无有都即对从以之而且但如若将已被把')
+# 提问里的泛化词：任何条目都能匹配上，留着只会把无关片段顶进引用（如“阶段”命中 KB-S1-01）。
+STOP_BIGRAMS = frozenset(['阶段', '哪些', '什么', '怎么', '如何', '当前', '目前', '进行',
+                          '情况', '注意', '需要', '分别', '记录', '资料', '下一', '一步',
+                          '该做', '要查', '还要', '可以'])
+RUN_RE = re.compile(u'[\\u4e00-\\u9fa5]+|[0-9A-Za-z]+')
+
+
+def tokenize(text):
+    s = (text or '').lower()
+    for a, b in SYNONYMS:
+        s = s.replace(a, b)
+    tokens = []
+    for run in RUN_RE.findall(s):
+        if not run[0].isascii():
+            for i in range(len(run) - 1):
+                bg = run[i:i + 2]
+                if bg[0] in STOP_CHARS and bg[1] in STOP_CHARS:
+                    continue
+                if bg in STOP_BIGRAMS:
+                    continue
+                tokens.append(bg)
+        elif len(run) > 1 or run.isdigit():
+            tokens.append(run)
+    return tokens
+
+
+def _tf(tokens):
+    tf = {}
+    for t in tokens:
+        tf[t] = tf.get(t, 0) + 1
+    return tf
+
+
+def _idf(n, df):
+    """平滑 IDF：log((N+1)/(df+1)) + 1，语料未出现的词取 df=0（权重最高）。"""
+    return math.log((n + 1.0) / (df + 1.0)) + 1.0
+
+
+def _vector(tf, idf, n):
+    """次线性 TF（1+log tf）乘 IDF，抑制长文档与重复词的影响。"""
+    return dict((t, (1.0 + math.log(c)) * idf.get(t, _idf(n, 0)))
+                for t, c in tf.items())
+
+
+def _cosine(a, b):
+    if not a or not b:
+        return 0.0
+    dot = sum(v * b.get(t, 0.0) for t, v in a.items())
+    if not dot:
+        return 0.0
+    na = math.sqrt(sum(v * v for v in a.values()))
+    nb = math.sqrt(sum(v * v for v in b.values()))
+    return dot / (na * nb)
+
+
 def retrieve(query, kb):
-    """极简检索：按关键词命中数与词频排序，返回带出处的片段。
+    """TF-IDF 余弦检索，返回带出处的片段。
 
-    标注 always 的基础条目始终随检索结果返回，避免阴性判定基准
-    因提问措辞不同而被漏召回。
+    打分口径：文档向量由正文与标签拼接后按字二元切分得到，查询同样切分，
+    取余弦相似度前 3 条。标注 always 的基础条目不参与打分，而是固定追加，
+    这样既保证阴性判定基准不会因措辞不同被漏召回，也不会挤占实际召回位。
     """
-    q = query or ''
-    tokens = [t for t in re.split(r'[\s，,。；;、]+', q) if t]
-    scored = []
-    for item in kb:
-        text = item['text'] + item.get('tags', '')
-        score = 0
-        for t in tokens:
-            if t and t in text:
-                score += 2
-        for kw in item.get('tags', '').split('|'):
-            if kw and kw in q:
-                score += 3
-        if score:
-            scored.append((score, item))
-    scored.sort(key=lambda x: -x[0])
+    # always 条目由末尾统一追加，这里不参与排序，避免其宽泛标签长期占据第一名
+    pool = [h for h in kb if not h.get('always')]
+    n = len(pool) or 1
+    doc_tf = [_tf(tokenize(h['text'] + ' ' + h.get('tags', ''))) for h in pool]
+    df = {}
+    for tf in doc_tf:
+        for t in tf:
+            df[t] = df.get(t, 0) + 1
+    idf = dict((t, _idf(n, c)) for t, c in df.items())
+    qvec = _vector(_tf(tokenize(query)), idf, n)
 
-    hits = [s[1] for s in scored[:3]]
+    scored = []
+    for item, tf in zip(pool, doc_tf):
+        sim = _cosine(qvec, _vector(tf, idf, n))
+        if sim > 0:
+            scored.append((sim, item.get('id') or '', item))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+
+    hits = [s[2] for s in scored[:3]]
     seen = set(i.get('id') for i in hits)
     for item in kb:
         if item.get('always') and item.get('id') not in seen:
