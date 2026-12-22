@@ -268,6 +268,14 @@ class Handler(BaseHTTPRequestHandler):
             fp = os.path.join(BASE, 'frontend', 'index.html')
             with open(fp, 'rb') as f:
                 self._send(200, f.read(), 'text/html; charset=utf-8')
+        elif path in ('/legacy', '/index.legacy.html'):
+            fp = os.path.join(BASE, 'frontend', 'index.legacy.html')
+            with open(fp, 'rb') as f:
+                self._send(200, f.read(), 'text/html; charset=utf-8')
+        elif path == '/vendor/vue.global.prod.js':
+            fp = os.path.join(BASE, 'frontend', 'vendor', 'vue.global.prod.js')
+            with open(fp, 'rb') as f:
+                self._send(200, f.read(), 'text/javascript; charset=utf-8')
         elif path == '/api/case':
             data = load_cases()
             cid = None

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>MM CAR-T 治疗智能体 · 原型</title>
+<style>
+  :root{
+    --green:#0F7B4F; --bg:#F5F6F8; --card:#FFFFFF; --line:#E1E4E9;
+    --text:#1F2328; --muted:#5B6169;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}
+  header{background:#fff;border-bottom:1px solid var(--line);padding:16px 28px;
+         display:flex;align-items:baseline;gap:14px;}
+  header h1{font-size:17px;margin:0;}
+  header span{color:var(--muted);font-size:12px;}
+  main{display:grid;grid-template-columns:390px 1fr;gap:18px;padding:18px 28px 40px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;}
+  .card h2{font-size:14px;margin:0 0 12px;font-weight:600;}
+  textarea{width:100%;height:330px;border:1px solid var(--line);border-radius:8px;padding:10px;
+           font:12px/1.6 Consolas,"Microsoft YaHei",monospace;resize:vertical;background:#FBFBFC;}
+  input[type=text]{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:13px;}
+  button{margin-top:10px;width:100%;background:var(--green);color:#fff;border:0;border-radius:8px;
+         padding:11px;font-size:14px;cursor:pointer;}
+  button:disabled{opacity:.6;cursor:default;}
+  .seg{display:flex;gap:8px;margin:8px 0 10px;}
+  .seg button{margin:0;padding:8px;font-size:13px;background:#fff;color:var(--muted);
+              border:1px solid var(--line);}
+  .seg button.on{background:var(--green);color:#fff;border-color:var(--green);}
+  .seg button:disabled{opacity:.45;cursor:not-allowed;}
+  select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 10px;font-size:13px;background:#fff;}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  button.ghost{background:#fff;color:var(--green);border:1px solid var(--green);}
+  table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px;}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);}
+  th{color:var(--muted);font-weight:600;}
+  td.ok{color:var(--green);font-weight:600;}
+  td.bad{color:#B5442E;font-weight:600;}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px;}
+  .stat{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;}
+  .stat .k{color:var(--muted);font-size:12px;}
+  .stat .v{font-size:20px;font-weight:600;margin-top:4px;}
+  .stat .v.green{color:var(--green);}
+  .block{margin-top:16px;}
+  .block h3{font-size:13px;margin:0 0 8px;font-weight:600;}
+  ul{margin:0;padding-left:18px;}
+  li{margin:3px 0;}
+  .pill{display:inline-block;border:1px solid var(--green);color:var(--green);
+        border-radius:999px;padding:1px 9px;font-size:12px;margin-right:6px;}
+  .cite{border-left:3px solid var(--green);background:#F7FBF9;padding:8px 10px;margin:8px 0;
+        border-radius:0 6px 6px 0;font-size:13px;}
+  .cite .src{color:var(--green);font-size:12px;font-weight:600;}
+  .warn li::marker{color:#B5442E;}
+  .muted{color:var(--muted);font-size:12px;}
+  .empty{color:var(--muted);padding:40px 0;text-align:center;}
+</style>
+</head>
+<body>
+<header>
+  <h1>多发性骨髓瘤CAR-T治疗智能体</h1>
+  <span>阶段判定 · 分级工具 · 证据检索</span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>① 病例选择</h2>
+    <select id="cases"></select>
+    <h2 style="margin-top:14px;">② 病例输入</h2>
+    <textarea id="case"></textarea>
+    <h2 style="margin-top:14px;">③ 提问</h2>
+    <input type="text" id="q" value="当前处于哪个阶段，CRS 和 ICANS 分别几级，接下来该做什么？">
+    <div class="btns">
+      <button id="go">开始分析</button>
+      <button id="batch" class="ghost">批量评测</button>
+    </div>
+    <h2 style="margin-top:14px;">④ 病历文本抽取（可选）</h2>
+    <div class="seg" id="seg">
+      <button type="button" data-mode="rule">离线规则版</button>
+      <button type="button" data-mode="llm">大模型</button>
+    </div>
+    <textarea id="text" style="height:110px;" placeholder="粘贴一段病历文本，抽取层把它转成上面的结构化字段"></textarea>
+    <button id="extract" class="ghost" style="margin-top:8px;">抽取并填入病例</button>
+    <p class="muted" id="mode" style="margin:8px 0 0;"></p>
+    <div id="evid"></div>
+    <p class="muted" style="margin-top:8px;">抽取层只填字段，不判断分级；判断仍由规则完成。</p>
+  </section>
+
+  <section id="out">
+    <div class="empty">点击「开始分析」，查看阶段、分级、应做事项与引用。</div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+
+function loadCase(id) {
+  fetch('/api/case?id=' + encodeURIComponent(id)).then(r => r.json()).then(d => {
+    $('#case').value = JSON.stringify(d.patient, null, 2);
+    if (d.question) $('#q').value = d.question;
+    if (location.search.indexOf('auto') >= 0) setTimeout(() => $('#go').click(), 200);
+  });
+}
+
+fetch('/api/cases').then(r => r.json()).then(d => {
+  const sel = $('#cases');
+  sel.innerHTML = d.cases.map(c => '<option value="' + c.id + '">' + c.id + '　' + c.name + '</option>').join('');
+  const def = d['default'] || (d.cases[0] && d.cases[0].id);
+  if (def) { sel.value = def; loadCase(def); }
+});
+
+$('#cases').addEventListener('change', e => loadCase(e.target.value));
+
+let curMode = 'rule';
+let llmReady = false;
+let llmModel = null;
+
+function paintSeg() {
+  document.querySelectorAll('#seg button').forEach(b => {
+    b.classList.toggle('on', b.dataset.mode === curMode);
+    if (b.dataset.mode === 'llm') b.disabled = !llmReady;
+  });
+  if (curMode === 'llm') {
+    $('#mode').textContent = '当前抽取方式：大模型' + (llmModel ? '（' + llmModel + '）' : '') + '，仅用于合成病例';
+  } else {
+    $('#mode').textContent = llmReady
+      ? '当前抽取方式：规则版（离线，不联网）'
+      : '当前抽取方式：规则版（离线；未配置大模型接口）';
+  }
+}
+
+function resultText(r) {
+  const how = r.extractor === 'llm' ? '大模型' + (r.model ? '（' + r.model + '）' : '') : '规则版';
+  let t = '本次抽取方式：' + how;
+  if (r.fallback) t += '；大模型不可用，已自动回退 —— ' + (r.fallback_reason || '未知原因');
+  return t;
+}
+
+$('#seg').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  curMode = b.dataset.mode;
+  paintSeg();
+});
+
+fetch('/api/extractor').then(r => r.json()).then(d => {
+  llmReady = !!d.llm_ready;
+  llmModel = d.model;
+  curMode = (d.mode === 'llm' && llmReady) ? 'llm' : 'rule';
+  paintSeg();
+}).catch(paintSeg);
+
+$('#go').addEventListener('click', async () => {
+  const btn = $('#go');
+  btn.disabled = true; btn.textContent = '分析中…';
+  try {
+    let patient;
+    try { patient = JSON.parse($('#case').value); }
+    catch (e) { alert('病例 JSON 格式有误：' + e.message); return; }
+    const res = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({patient, question: $('#q').value})
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const r = await res.json();
+    render(r);
+  } catch (err) {
+    $('#out').innerHTML = '<div class="card"><h2>连接失败</h2>' +
+      '<p style="margin:0 0 10px;">没有连上后端服务（' + err.message + '）。</p>' +
+      '<p class="muted" style="margin:0;">请确认：① 已在该目录下执行 <b>python app.py</b>；' +
+      '② 浏览器地址是 <b>http://127.0.0.1:8123</b>，而不是直接双击打开的 index.html 文件。</p></div>';
+  } finally {
+    btn.disabled = false; btn.textContent = '开始分析';
+  }
+});
+
+$('#extract').addEventListener('click', async () => {
+  const btn = $('#extract');
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = '抽取中…';
+  try {
+    const res = await fetch('/api/extract', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text: $('#text').value, mode: curMode})
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const r = await res.json();
+    $('#case').value = JSON.stringify(r.patient, null, 2);
+    const warnings = (r.warnings || []).map(w => '<li>' + w + '</li>').join('');
+    const ev = Object.keys(r.evidence || {}).map(k => '<li><b>' + k + '</b>：' + r.evidence[k] + '</li>').join('');
+    const miss = (r.missing || []).join('、') || '无';
+    $('#mode').textContent = resultText(r);
+    $('#evid').innerHTML = '<div class="block"><h3>抽取依据（原文片段）</h3><ul>' + ev +
+      '</ul><p class="muted" style="margin:6px 0 0;">未抽取到：' + miss + '</p>' +
+      (warnings ? '<h3 style="margin-top:10px;">抽取提示</h3><ul class="warn">' + warnings + '</ul>' : '') +
+      '</div>';
+  } catch (err) {
+    $('#evid').innerHTML = '<p class="muted">抽取失败：' + err.message + '</p>';
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+});
+
+$('#batch').addEventListener('click', async () => {
+  const btn = $('#batch');
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = '评测中…';
+  try {
+    const res = await fetch('/api/batch', {method: 'POST'});
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    renderBatch(await res.json());
+  } catch (err) {
+    $('#out').innerHTML = '<div class="card"><h2>连接失败</h2><p style="margin:0;">' + err.message + '</p></div>';
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+});
+
+function renderBatch(b) {
+  const mark = ok => ok ? '<td class="ok">一致</td>' : '<td class="bad">不一致</td>';
+  const rows = b.rows.map(r => `
+    <tr>
+      <td>${r.id}</td>
+      <td>${r.name}</td>
+      <td>${r.expect.stage}<br><span class="muted">实测：${r.got.stage}（${r.got.dday}）</span></td>
+      <td>${r.expect.crs} / ${r.got.crs}</td>
+      <td>${r.expect.icans} / ${r.got.icans}</td>
+      ${mark(r.passed)}
+    </tr>`).join('');
+  $('#out').innerHTML = `
+    <div class="stats">
+      <div class="stat"><div class="k">病例总数</div><div class="v">${b.total}</div></div>
+      <div class="stat"><div class="k">整例通过</div><div class="v green">${b.passed} / ${b.total}</div></div>
+      <div class="stat"><div class="k">分项一致</div>
+        <div class="v" style="font-size:15px;">阶段 ${b.stage_ok} · CRS ${b.crs_ok} · ICANS ${b.icans_ok}</div></div>
+    </div>
+    <div class="card">
+      <h2>病例库批量评测</h2>
+      <p class="muted" style="margin:0 0 8px;">CRS 与 ICANS 列格式为「期望 / 实测」，null 表示该病例未提供相应资料。</p>
+      <table>
+        <tr><th>编号</th><th>病例</th><th>阶段</th><th>CRS</th><th>ICANS</th><th>结论</th></tr>
+        ${rows}
+      </table>
+    </div>`;
+}
+
+function render(r) {
+  const crs = r.grading.crs, ic = r.grading.icans;
+  const gradeText = g => (g === null ? '无法判定' : g + ' 级');
+  const list = (arr, cls) => arr.length
+      ? '<ul class="' + (cls || '') + '">' + arr.map(x => '<li>' + x + '</li>').join('') + '</ul>'
+      : '<p class="muted">无</p>';
+
+  const html = `
+    <div class="stats">
+      <div class="stat"><div class="k">当前阶段</div><div class="v green">${r.stage}</div></div>
+      <div class="stat"><div class="k">治疗日</div><div class="v">${r.dday}</div></div>
+      <div class="stat"><div class="k">分级结论</div>
+        <div class="v" style="font-size:15px;">CRS ${gradeText(crs.grade)}　ICANS ${gradeText(ic.grade)}</div></div>
+    </div>
+    <div class="card">
+      <h2>③ 结论</h2>
+      <p style="margin:0 0 10px;">${r.conclusion}</p>
+      <p class="muted" style="margin:0;">阶段依据：${r.stage_reason}</p>
+
+      <div class="block">
+        <h3>阶段应做事项</h3>
+        ${list(r.tasks)}
+      </div>
+
+      <div class="block">
+        <h3>分级依据</h3>
+        <p style="margin:0 0 4px;">CRS：<span class="pill">${gradeText(crs.grade)}</span>${crs.reason}</p>
+        <p style="margin:0;">ICANS：<span class="pill">${gradeText(ic.grade)}</span>${ic.reason}</p>
+      </div>
+
+      <div class="block">
+        <h3>风险与缺失</h3>
+        ${list(r.flags, 'warn')}
+        <p class="muted" style="margin:8px 0 4px;">缺少的资料：</p>
+        ${list(r.missing)}
+      </div>
+
+      <div class="block">
+        <h3>引用来源</h3>
+        ${r.citations.map(c => `<div class="cite"><div class="src">${c.source}（${c.id}）</div>${c.text}</div>`).join('')}
+      </div>
+    </div>`;
+  $('#out').innerHTML = html;
+}
+</script>
+</body>
+</html>

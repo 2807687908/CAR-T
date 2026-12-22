@@ -37,6 +37,8 @@ python eval.py
 ```
 
 - 仅依赖 Python 标准库（Python 3.6+），无需安装第三方包，无需联网
+- 前端使用 Vue 3，运行时（`vue.global.prod.js`）已内置在 `frontend/vendor/`，不需要 npm 安装、不需要构建，断网可用
+- 若页面渲染异常，可访问 `/legacy` 使用原生 JS 版页面，功能完全一致
 - 请通过 `http://127.0.0.1:8123` 访问，直接双击 `index.html` 会因无后端而失败
 
 ![运行截图](docs/screenshot.png)
@@ -50,7 +52,10 @@ python eval.py
 │   ├── extract.py                # 抽取层：文本病历 -> 结构化字段（含原文依据）
 │   ├── eval.py                   # 命令行批量评测脚本
 │   ├── frontend/
-│   │   └── index.html            # 前端页面：病例选择、输入与结果展示
+│   │   ├── index.html            # Vue 3 前端页面（默认入口）
+│   │   ├── index.legacy.html     # 原生 JS 版页面（降级入口 /legacy）
+│   │   └── vendor/
+│   │       └── vue.global.prod.js  # 本地内置的 Vue 3 运行时，无需联网与构建
 │   └── data/
 │       ├── cases.json            # 病例库（15 例 + 期望结果标注）
 │       └── kb.json               # 指南知识片段（含出处编号）
@@ -66,7 +71,8 @@ python eval.py
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/` | 前端页面 |
+| GET | `/` | 前端页面（Vue 3） |
+| GET | `/legacy` | 原生 JS 版前端页面（降级用） |
 | GET | `/api/cases` | 病例列表（编号与名称） |
 | GET | `/api/case?id=C06` | 指定病例，缺省返回默认病例 |
 | GET | `/api/stages` | 六个治疗阶段 |
