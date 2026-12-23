@@ -55,7 +55,7 @@ class TestNeed(unittest.TestCase):
 
 class TestParseArgs(unittest.TestCase):
     def test_defaults(self):
-        self.assertEqual(parse_args(['eval_groups.py']), ('cases.json', 1, False))
+        self.assertEqual(parse_args(['eval_groups.py']), ('cases.json', 1, False, False))
 
     def test_positional_filename(self):
         self.assertEqual(parse_args(['eval_groups.py', 'validation_cases.json'])[0],
@@ -77,8 +77,18 @@ class TestParseArgs(unittest.TestCase):
         self.assertTrue(parse_args(['x.py', '--check'])[2])
 
     def test_flags_and_filename_together(self):
-        name, repeat, check = parse_args(['x.py', 'validation_cases.json', '--repeat', '3', '--check'])
-        self.assertEqual((name, repeat, check), ('validation_cases.json', 3, True))
+        self.assertEqual(
+            parse_args(['x.py', 'validation_cases.json', '--repeat', '3', '--check']),
+            ('validation_cases.json', 3, True, False))
+
+    def test_g1_strict_flag(self):
+        self.assertEqual(parse_args(['x.py', '--g1-strict']),
+                         ('cases.json', 1, False, True))
+
+    def test_g1_strict_with_other_flags(self):
+        self.assertEqual(
+            parse_args(['x.py', 'validation_cases.json', '--repeat=3', '--check', '--g1-strict']),
+            ('validation_cases.json', 3, True, True))
 
 
 class TestPrintGate(unittest.TestCase):

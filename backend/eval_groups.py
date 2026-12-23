@@ -28,6 +28,12 @@ GRADE_SYSTEM = (
     'crs 取 0—4 的整数（ASTCT 标准）；icans 取 0—3 的整数，资料不足时给 null。'
 )
 
+# G1 提示词对照：只把"可拒答"改为"必须择一"，不注入任何分级知识。
+G1_STRICT_SYSTEM = GRADE_SYSTEM.replace(
+    'icans 取 0—3 的整数，资料不足时给 null。',
+    'icans 必须从 0—3 中选一个整数，不允许 null；资料不足时也必须给出最可能的等级。'
+)
+
 GROUPS = [
     ('G1', '原生模型'),
     ('G2', '仅检索'),
@@ -100,13 +106,14 @@ def _as_grade(v, hi):
     return n if 0 <= n <= hi else None
 
 
-def ask_grades(patient, kb_hits=None):
+def ask_grades(patient, kb_hits=None, strict=False):
     """让模型直接给判定（G1 / G2），这是对照基线，不是系统输出。"""
     user = '病例资料：\n' + json.dumps(patient, ensure_ascii=False, indent=2)
     if kb_hits:
         user += '\n\n参考指南片段：\n'
         user += '\n'.join('[%s] %s' % (h['id'], h['text']) for h in kb_hits)
-    obj = _loads_json(chat(GRADE_SYSTEM, user))
+    system = G1_STRICT_SYSTEM if strict else GRADE_SYSTEM
+    obj = _loads_json(chat(system, user))
     stage = obj.get('stage')
     return {
         'stage': stage if stage in STAGES else None,
@@ -145,7 +152,7 @@ def retrieval_hits(patient, question, kb):
     return retrieve(question + ' ' + stage + ' ' + ' '.join(flags), kb)
 
 
-def evaluate(data=None):
+def evaluate(data=None, g1_strict=False):
     data = data or load_cases()
     kb = load_json('kb.json')
     rows = []
@@ -156,7 +163,7 @@ def evaluate(data=None):
         hits = retrieval_hits(p, q, kb)
 
         row = {'id': c['id'], 'name': c['name'], 'expect': c.get('expect') or {}}
-        row['G1'] = ask_grades(p)
+        row['G1'] = ask_grades(p, strict=g1_strict)
         row['G2'] = ask_grades(p, hits)
         row['G3'] = rule_grades(p, q)
         row['G4'] = full_grades(p, q)
@@ -195,14 +202,16 @@ def need(total, ratio):
 
 
 def parse_args(argv):
-    """解析参数：病例文件名（默认 cases.json）、--check、--repeat N。"""
-    name, repeat, check = 'cases.json', 1, False
+    """解析参数：病例文件名（默认 cases.json）、--check、--repeat N、--g1-strict。"""
+    name, repeat, check, g1_strict = 'cases.json', 1, False, False
     args = list(argv[1:])
     i = 0
     while i < len(args):
         a = (args[i] or '').strip()
         if a == '--check':
             check = True
+        elif a == '--g1-strict':
+            g1_strict = True
         elif a == '--repeat':
             i += 1
             try:
@@ -217,7 +226,7 @@ def parse_args(argv):
         elif a:
             name = a
         i += 1
-    return name, repeat, check
+    return name, repeat, check, g1_strict
 
 
 def print_repeat(runs, total):
@@ -290,8 +299,8 @@ def main():
     if (sys.stdout.encoding or '').lower() not in ('utf-8', 'utf8'):
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
 
-    # 可选参数：病例文件名（默认 cases.json）、--repeat N、--check
-    name, repeat, check = parse_args(sys.argv)
+    # 可选参数：病例文件名（默认 cases.json）、--repeat N、--check、--g1-strict
+    name, repeat, check, g1_strict = parse_args(sys.argv)
 
     if not llm_config()['ready']:
         print('未配置 LLM_BASE_URL / LLM_MODEL，无法评测 G1、G2、G4。')
@@ -305,7 +314,7 @@ def main():
     for k in range(repeat):
         if repeat > 1:
             print('第 %d/%d 次评测' % (k + 1, repeat), file=sys.stderr)
-        runs.append(evaluate(load_json(name)))
+        runs.append(evaluate(load_json(name), g1_strict=g1_strict))
     rows = runs[-1]
     total = len(rows)
 
@@ -316,6 +325,8 @@ def main():
     if name != 'cases.json':
         print('> 本集为独立边界验证集，与 data/cases.json 无重叠；只报告，不用于调参。')
     print('> G1、G2 中模型直接输出分级，仅作对照基线，不进入系统实际输出。')
+    if g1_strict:
+        print('> G1 提示词变体：ICANS 强制从 0—3 中择一；其余提示词与 G2/G3/G4 不变。')
     print()
     print('| 组别 | 说明 | 整例通过 | 阶段一致 | CRS 一致 | ICANS 一致 |')
     print('| --- | --- | --- | --- | --- | --- |')
