@@ -68,6 +68,85 @@ class TestVitals(unittest.TestCase):
         r = extract_by_rule('ICE 评分 9 分。')
         self.assertEqual(r['patient']['ice_score'], 9)
 
+    def test_heart_rate(self):
+        r = extract_by_rule('体温 38.6 ℃，心率 104 次/分。')
+        v = r['patient']['vitals']
+        self.assertEqual(v['hr'], 104)
+        self.assertEqual(v['temp'], 38.6)
+
+    def test_heart_rate_does_not_leak_into_spo2(self):
+        r = extract_by_rule('心率 88 次/分，血氧 97%。')
+        v = r['patient']['vitals']
+        self.assertEqual(v['hr'], 88)
+        self.assertEqual(v['spo2'], 97)
+
+
+class TestDemographics(unittest.TestCase):
+    def test_patient_prefix_sex_and_age(self):
+        r = extract_by_rule('患者男，62 岁。诊断多发性骨髓瘤。')
+        self.assertEqual(r['patient']['sex'], '男')
+        self.assertEqual(r['patient']['age'], 62)
+
+    def test_explicit_sex_label_wins(self):
+        r = extract_by_rule('性别：女，57 岁。')
+        self.assertEqual(r['patient']['sex'], '女')
+        self.assertEqual(r['patient']['age'], 57)
+
+    def test_masculine_wording_is_not_a_sex_value(self):
+        """"男性"是描述用语，不是"性别：男"这种取值。"""
+        r = extract_by_rule('男性患者，一般情况可。')
+        self.assertNotIn('sex', r['patient'])
+
+    def test_age_out_of_range_is_ignored(self):
+        r = extract_by_rule('随访 260 岁记录有误。')
+        self.assertNotIn('age', r['patient'])
+
+
+class TestOxygenAndVasopressors(unittest.TestCase):
+    def test_nasal_cannula_is_low_flow(self):
+        r = extract_by_rule('鼻导管低流量吸氧。')
+        self.assertEqual(r['patient']['vitals']['o2_support'], '低流量')
+
+    def test_mask_is_low_flow(self):
+        r = extract_by_rule('面罩吸氧 5 L/min。')
+        self.assertEqual(r['patient']['vitals']['o2_support'], '低流量')
+
+    def test_non_invasive_ventilation_is_positive_pressure(self):
+        r = extract_by_rule('因低氧予无创通气支持。')
+        self.assertEqual(r['patient']['vitals']['o2_support'], '正压通气')
+
+    def test_single_drug_counts_one(self):
+        r = extract_by_rule('予去甲肾上腺素维持血压。')
+        self.assertEqual(r['patient']['vitals']['vasopressors'], 1)
+
+    def test_two_drugs_count_two(self):
+        r = extract_by_rule('予去甲肾上腺素联合多巴胺维持血压。')
+        self.assertEqual(r['patient']['vitals']['vasopressors'], 2)
+
+    def test_adrenaline_inside_noradrenaline_is_not_double_counted(self):
+        r = extract_by_rule('泵入去甲肾上腺素。')
+        self.assertEqual(r['patient']['vitals']['vasopressors'], 1)
+
+    def test_negated_vasopressor_is_zero(self):
+        r = extract_by_rule('目前未使用升压药。')
+        self.assertEqual(r['patient']['vitals']['vasopressors'], 0)
+
+
+class TestNeuroFlags(unittest.TestCase):
+    def test_unrousable_phrase(self):
+        r = extract_by_rule('患者呼之不应，意识不能唤醒。')
+        self.assertTrue(r['patient'].get('unrousable'))
+
+    def test_status_epilepticus_phrase(self):
+        r = extract_by_rule('出现癫痫持续状态，需静脉抗癫痫治疗。')
+        self.assertTrue(r['patient'].get('status_epilepticus'))
+
+    def test_absent_neuro_flags_are_not_written(self):
+        """没描述不等于没有，缺省不写 False。"""
+        r = extract_by_rule('体温 36.5，神志清楚。')
+        self.assertNotIn('unrousable', r['patient'])
+        self.assertNotIn('status_epilepticus', r['patient'])
+
 
 class TestRelativeDays(unittest.TestCase):
     def test_after_infusion_adds_days(self):

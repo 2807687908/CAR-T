@@ -88,17 +88,28 @@ def determine_stage(p):
 
 
 def grade_crs(v):
-    """ASTCT 共识：按发热、低血压、低氧三要素分级。"""
+    """ASTCT 共识：按发热、低血压、低氧三要素分级。
+
+    氧疗取值统一为 无 / 低流量 / 高流量 / 正压通气 四档：
+    面罩、储氧面罩归低流量；无创或有创机械通气归正压通气，对应 4 级。
+    """
     temp = v.get('temp')
     sbp = v.get('sbp')
     spo2 = v.get('spo2')
     o2 = (v.get('o2_support') or '').lower()
     vaso = int(v.get('vasopressors') or 0)
     fever = temp is not None and float(temp) >= 38.0
-    hypoxia = ('低流量' in o2 or 'low' in o2) or (spo2 is not None and float(spo2) < 90)
+    positive_pressure = '正压' in o2 or '机械通气' in o2 or '无创' in o2
+    low_flow = '低流量' in o2 or 'low' in o2 or '面罩' in o2
+    hypoxia = low_flow or (spo2 is not None and float(spo2) < 90)
     hypotension = sbp is not None and float(sbp) < 90
-    if vaso >= 2:
-        return 4, '需要多种升压药', ['低血压需≥2 种升压药']
+    if vaso >= 2 or positive_pressure:
+        hits = []
+        if vaso >= 2:
+            hits.append('低血压需≥2 种升压药')
+        if positive_pressure:
+            hits.append('需正压通气')
+        return 4, '需要多种升压药或正压通气', hits
     if vaso == 1 or ('高流量' in o2 or 'high' in o2):
         return 3, '需要 1 种升压药或高流量氧疗', ['低血压需升压药' if vaso == 1 else '需高流量氧疗']
     if hypotension or hypoxia:
@@ -113,8 +124,16 @@ def grade_crs(v):
     return 0, '无发热、无低血压、无低氧', []
 
 
-def grade_icans(ice):
-    """ICANS：以 ICE 评分（总分 10 分）为主要依据的简化分级。"""
+def grade_icans(ice, unrousable=False, status_epilepticus=False):
+    """ICANS：ICE 评分为主，意识与惊厥两项单独判定 4 级。
+
+    ASTCT 中 4 级不由 ICE 分数决定：意识不能唤醒，或出现惊厥持续状态
+    （需持续静脉抗癫痫治疗）即为 4 级，此时 ICE 可能因无法配合而未测。
+    """
+    if unrousable:
+        return 4, '意识不能唤醒（ASTCT 4 级）', ['意识不能唤醒']
+    if status_epilepticus:
+        return 4, '惊厥持续状态（ASTCT 4 级）', ['惊厥持续状态']
     if ice is None:
         return None, '未提供 ICE 评分，无法分级', ['ICE 评分']
     ice = int(ice)
@@ -131,7 +150,9 @@ def detect_red_flags(p, crs, icans):
     flags = []
     if crs is not None and crs >= 1:
         flags.append('发热：需同步排查感染与 IEC-HS，不能仅凭 CRP、铁蛋白区分 CRS 与感染')
-    if icans is not None and icans >= 1:
+    if icans is not None and icans >= 4:
+        flags.append('ICANS 4 级：需立即重症监护与神经专科处理，按癫痫持续状态准备用药')
+    elif icans is not None and icans >= 1:
         flags.append('神经症状：30 分钟内复评 ICE，必要时请神经专科评估并考虑头颅影像')
     labs = p.get('labs') or {}
     if labs.get('anc') is not None and float(labs['anc']) < 0.5:
@@ -259,7 +280,11 @@ def analyze(payload):
     stage, dday, reason = determine_stage(p)
     vitals = p.get('vitals') or {}
     crs, crs_reason, crs_hits = grade_crs(vitals)
-    icans, icans_reason, icans_hits = grade_icans(p.get('ice_score'))
+    icans, icans_reason, icans_hits = grade_icans(
+        p.get('ice_score'),
+        unrousable=p.get('unrousable') is True,
+        status_epilepticus=p.get('status_epilepticus') is True,
+    )
     flags = detect_red_flags(p, crs, icans)
     missing = collect_missing(p)
     kb = load_json('kb.json')
@@ -412,7 +437,11 @@ class Handler(BaseHTTPRequestHandler):
             g, r, e = grade_crs(payload.get('vitals') or {})
             self._send(200, {'grade': g, 'reason': r, 'evidence': e})
         elif path == '/api/grade/icans':
-            g, r, e = grade_icans(payload.get('ice_score'))
+            g, r, e = grade_icans(
+                payload.get('ice_score'),
+                unrousable=payload.get('unrousable') is True,
+                status_epilepticus=payload.get('status_epilepticus') is True,
+            )
             self._send(200, {'grade': g, 'reason': r, 'evidence': e})
         elif path == '/api/search':
             kb = load_json('kb.json')

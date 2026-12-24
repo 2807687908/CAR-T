@@ -88,9 +88,19 @@ class TestValueCleaning(unittest.TestCase):
             {'patient': {'vitals': {'o2_support': '鼻导管'}}})
         self.assertEqual(patient['vitals']['o2_support'], '低流量')
 
+    def test_mask_oxygen_is_low_flow(self):
+        patient, _, _ = validate_llm_output(
+            {'patient': {'vitals': {'o2_support': '面罩吸氧'}}})
+        self.assertEqual(patient['vitals']['o2_support'], '低流量')
+
+    def test_positive_pressure_oxygen_is_kept(self):
+        patient, _, _ = validate_llm_output(
+            {'patient': {'vitals': {'o2_support': '无创通气'}}})
+        self.assertEqual(patient['vitals']['o2_support'], '正压通气')
+
     def test_unknown_oxygen_value_is_dropped(self):
         patient, _, warnings = validate_llm_output(
-            {'patient': {'vitals': {'o2_support': '面罩吸氧'}}})
+            {'patient': {'vitals': {'o2_support': '高压氧治疗'}}})
         self.assertNotIn('vitals', patient)
         self.assertTrue(any('无法识别' in w for w in warnings))
 
@@ -98,6 +108,17 @@ class TestValueCleaning(unittest.TestCase):
         patient, _, warnings = validate_llm_output({'patient': {'ld_start': '2026-02-30'}})
         self.assertNotIn('ld_start', patient)
         self.assertTrue(any('不是合法日期' in w for w in warnings))
+
+    def test_true_neuro_flag_is_kept(self):
+        patient, _, _ = validate_llm_output({'patient': {'unrousable': True}})
+        self.assertIs(patient['unrousable'], True)
+
+    def test_false_neuro_flag_is_not_written(self):
+        """False 与"未记录"在判定上等价，落字段只会制造无意义的差异。"""
+        patient, _, _ = validate_llm_output(
+            {'patient': {'unrousable': False, 'status_epilepticus': '否'}})
+        self.assertNotIn('unrousable', patient)
+        self.assertNotIn('status_epilepticus', patient)
 
 
 class TestNowDerivation(unittest.TestCase):

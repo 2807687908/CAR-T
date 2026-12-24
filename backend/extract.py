@@ -37,6 +37,7 @@ DATE_FIELDS = [
 # 数值字段：(键路径, 关键词, 正则模板, 是否为浮点)
 NUM_FIELDS = [
     ('vitals.temp', ('体温', 'T:'), r'(?:体温|T[:：]?)\s*[:：]?\s*(\d{2}(?:\.\d)?)'),
+    ('vitals.hr', ('心率', 'HR'), r'(?:心率|HR)\s*[:：]?\s*(\d{2,3})'),
     ('vitals.spo2', ('血氧', 'SpO2'), r'(?:血氧|SpO2)\s*[:：]?\s*(\d{2,3})'),
     ('ice_score', ('ICE',), r'ICE\s*(?:评分)?\s*[:：]?\s*(\d{1,2})'),
     ('labs.wbc', ('白细胞', 'WBC'), r'(?:白细胞(?:计数)?|WBC)\s*[:：]?\s*(\d+(?:\.\d+)?)'),
@@ -49,6 +50,22 @@ NUM_FIELDS = [
 
 BP_RE = re.compile(r'(\d{2,3})\s*/\s*(\d{2,3})\s*mmHg')
 
+# 人口学字段：性别优先取显式"性别：X"，其次取"患者男/女"，
+# 用负向断言排除"男性/女性"，避免把"男性患者"这种描述误读成取值。
+SEX_RE_EXPLICIT = re.compile(r'性别\s*[:：]?\s*([男女])')
+SEX_RE_PREFIX = re.compile(r'(?:^|患者|病人)\s*([男女])(?![性别])')
+AGE_RE = re.compile(r'(\d{1,3})\s*岁')
+
+# 神经危重表现：ASTCT 中 ICANS 4 级只看这两项，与 ICE 分数无关
+UNROUSABLE_KEYS = ('不能唤醒', '无法唤醒', '不可唤醒', '意识丧失', '呼之不应', '昏迷')
+SEIZURE_KEYS = ('惊厥持续状态', '癫痫持续状态', '持续状态性惊厥', '持续抽搐')
+
+# 升压药：按药名去重计数，"肾上腺素"在"去甲肾上腺素"命中后不再重复计
+VASO_DRUGS = ('去甲肾上腺素', '血管加压素', '垂体后叶素', '间羟胺', '多巴胺', '肾上腺素')
+VASO_MULTI_KEYS = ('多种升压药', '两种升压药', '2 种升压药', '两种及以上升压药')
+# 否定表述先剥离，避免"未使用升压药"被读成阳性
+NEG_VASO_RE = re.compile(r'(?:未|不|无需|不需|无)(?:使用|用|予)?(?:任何)?(?:升压药|血管活性药)')
+
 # 相对治疗日表述：(锚点字段, 正则, 天数偏移, 依据里的起点名称)
 # 回输后第 7 天 = 回输日 + 7；采淋后第 5 天 = 采淋日 + 5；
 # 清淋第 3 天按清淋开始当天算第 1 天，即 +2，与上面两种口径相差一天。
@@ -60,11 +77,16 @@ REL_DAY_RULES = [
 
 # ---- 大模型输出的字段白名单 ----
 PATIENT_KEYS = ('name', 'sex', 'age', 'diagnosis', 'apheresis_date', 'ld_start',
-                'infusion_date', 'now', 'ice_score', 'bridging', 'notes', 'vitals', 'labs')
+                'infusion_date', 'now', 'ice_score', 'bridging', 'notes',
+                'unrousable', 'status_epilepticus', 'vitals', 'labs')
 DATE_KEYS = ('apheresis_date', 'ld_start', 'infusion_date', 'now')
+# 布尔字段：只有"是"才算真，其余一律视为未记录，避免把否定描述读成阳性
+BOOL_KEYS = ('unrousable', 'status_epilepticus')
 VITALS_KEYS = ('temp', 'hr', 'sbp', 'dbp', 'spo2', 'o2_support', 'vasopressors')
 LABS_KEYS = ('wbc', 'anc', 'hb', 'plt', 'crp', 'ferritin', 'il6', 'alt', 'ast', 'creat')
 INT_RANGE = {'age': (0, 120), 'ice_score': (0, 10)}
+# 氧疗四档：面罩类归低流量、机械通气归正压通气，判定层只认这四个值
+O2_VALUES = ('无', '低流量', '高流量', '正压通气')
 # 模型越界输出：出现即丢弃，不进入 patient
 FORBIDDEN_KEYS = ('crs', 'icans', 'grade', 'grading', 'dose', 'dosage',
                   'advice', 'recommendation', 'treatment', 'conclusion')
@@ -74,10 +96,12 @@ SYSTEM_PROMPT = (
     '严格输出一个 JSON 对象，不要输出解释、不要用 Markdown 代码块。\n'
     '顶层只能有两个键：patient 与 evidence。\n'
     'patient 允许的键：name, sex, age, diagnosis, apheresis_date, ld_start, '
-    'infusion_date, now, ice_score, vitals, labs, bridging, notes。\n'
+    'infusion_date, now, ice_score, unrousable, status_epilepticus, '
+    'vitals, labs, bridging, notes。\n'
     'vitals 允许的键：temp, hr, sbp, dbp, spo2, o2_support, vasopressors。\n'
     'labs 允许的键：wbc, anc, hb, plt, crp, ferritin, il6, alt, ast, creat。\n'
-    '日期统一 YYYY-MM-DD；数值不要带单位；o2_support 只能取 无 / 低流量 / 高流量。\n'
+    '日期统一 YYYY-MM-DD；数值不要带单位；o2_support 只能取 无 / 低流量 / 高流量 / 正压通气。\n'
+    'unrousable 表示意识不能唤醒，status_epilepticus 表示惊厥持续状态，二者只在原文明确描述时给 true。\n'
     '原文没有的字段直接省略，不要推测、不要用默认值补齐。\n'
     'evidence 是 字段名 -> 该字段所在原文片段 的映射，每个抽出的字段都必须有。\n'
     '禁止输出 CRS/ICANS 分级、剂量、治疗建议或诊断结论。'
@@ -129,6 +153,43 @@ def _derive_now(patient, text):
     return None
 
 
+def _o2_value(clause):
+    """把一句氧疗描述归到四档取值；识别不出返回 None。
+
+    判定顺序有讲究：先看正压通气，再看高流量，最后才是面罩类低流量，
+    否则"无创通气"会因为含"通气"被归错档。
+    """
+    if any(k in clause for k in ('正压通气', '机械通气', '无创通气', '有创通气', '气管插管')):
+        return '正压通气'
+    if '高流量' in clause:
+        return '高流量'
+    if any(k in clause for k in ('低流量', '鼻导管', '面罩', '储氧')):
+        return '低流量'
+    if any(k in clause for k in ('未吸氧', '不吸氧', '无吸氧', '未予吸氧', '鼻导管未用')):
+        return '无'
+    return None
+
+
+def _count_vasopressors(text):
+    """按药名去重计数，返回 (种数, 依据片段)；未提及时为 0。
+
+    先剥掉"未使用升压药"这类否定表述，否则"升压药"三个字会被当成阳性。
+    """
+    rest = NEG_VASO_RE.sub('', text or '')
+    if any(k in rest for k in VASO_MULTI_KEYS):
+        return 2, '多种升压药'
+    n = 0
+    for name in VASO_DRUGS:
+        if name in rest:
+            n += 1
+            rest = rest.replace(name, '')
+    if n:
+        return min(n, 2), None
+    if '升压药' in rest or '血管活性药' in rest:
+        return 1, '升压药'
+    return 0, None
+
+
 def extract_by_rule(text):
     """确定性抽取：关键词 + 就近匹配，返回字段、依据与警告。"""
     patient = {'vitals': {}, 'labs': {}}
@@ -166,17 +227,47 @@ def extract_by_rule(text):
                 evidence['vitals.sbp'] = c
                 break
 
+    m = SEX_RE_EXPLICIT.search(text or '') or SEX_RE_PREFIX.search(text or '')
+    if m:
+        patient['sex'] = m.group(1)
+        evidence['sex'] = m.group(0).strip()
+
+    m = AGE_RE.search(text or '')
+    if m and 0 <= int(m.group(1)) <= 120:
+        patient['age'] = int(m.group(1))
+        evidence['age'] = m.group(0).strip()
+
     for c in clauses:
-        if '吸氧' in c or '氧疗' in c:
-            if '高流量' in c:
-                patient['vitals']['o2_support'] = '高流量'
-            elif '低流量' in c or '鼻导管' in c:
-                patient['vitals']['o2_support'] = '低流量'
-            evidence['vitals.o2_support'] = c
+        if '吸氧' in c or '氧疗' in c or '通气' in c:
+            value = _o2_value(c)
+            if value:
+                patient['vitals']['o2_support'] = value
+                evidence['vitals.o2_support'] = c
+                break
+
+    vaso_n, vaso_hit = _count_vasopressors(text)
+    patient['vitals']['vasopressors'] = vaso_n
+    if vaso_hit:
+        evidence['vitals.vasopressors'] = vaso_hit
+    elif vaso_n:
+        for c in clauses:
+            if any(d in c for d in VASO_DRUGS):
+                evidence['vitals.vasopressors'] = c
+                break
+
+    for c in clauses:
+        if any(k in c for k in UNROUSABLE_KEYS):
+            patient['unrousable'] = True
+            evidence['unrousable'] = c
+            break
+
+    for c in clauses:
+        if any(k in c for k in SEIZURE_KEYS):
+            patient['status_epilepticus'] = True
+            evidence['status_epilepticus'] = c
             break
 
     patient['vitals'].setdefault('o2_support', '无')
-    patient['vitals'].setdefault('vasopressors', 0)
 
     now_evidence = _derive_now(patient, text)
     if now_evidence:
@@ -308,9 +399,11 @@ def _clean_numbers(raw, allowed, prefix, warnings):
             continue
         if k == 'o2_support':
             s = str(v).strip().lower()
-            if '高流量' in s or 'high' in s:
+            if any(x in s for x in ('正压', '机械通气', '无创', '有创', '插管')):
+                out[k] = '正压通气'
+            elif '高流量' in s or 'high' in s:
                 out[k] = '高流量'
-            elif '低流量' in s or '鼻导管' in s or 'low' in s:
+            elif ('低流量' in s or '鼻导管' in s or '面罩' in s or 'low' in s):
                 out[k] = '低流量'
             elif '无' in s or not s:
                 out[k] = '无'
@@ -367,6 +460,16 @@ def validate_llm_output(obj, text=''):
                     bad_now = v  # 多为"回输后第 7 天"，留给下面的补算处理
                 else:
                     warnings.append('%s 不是合法日期（%r），已丢弃' % (k, v))
+        elif k in BOOL_KEYS:
+            # 只在明确为真时落字段：写 False 与"未记录"在判定上等价，
+            # 但会让"仅模型"多出无信息量的差异，故一律不写。
+            s = 'true' if v is True else str(v).strip().lower()
+            if s in ('true', '1', '是', 'yes', 'y', '有'):
+                patient[k] = True
+            elif s in ('false', '0', '否', 'no', 'n', '无', ''):
+                continue
+            else:
+                warnings.append('%s 不是布尔值（%r），已丢弃' % (k, v))
         elif k in INT_RANGE:
             lo, hi = INT_RANGE[k]
             try:
